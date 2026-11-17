@@ -1,5 +1,5 @@
 [project]
-name = "developmental-lm"
+name = "gecko"
 version = "0.1.0"
 description = "A small language model that lives in a world, asks questions, sleeps, and grows."
 requires-python = ">=3.10"

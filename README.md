@@ -1,8 +1,14 @@
-# Developmental LM
+# Gecko
 
-A small language model that lives in a tiny world, gets curious, asks a bigger
-model questions, sleeps to rewrite its own weights, can grow new capacity, and
-keeps track of what it knew and when.
+*Gecko comes from the Japanese* gakkō *(学校), "school".*
+
+Gecko simulates a "child" with a lightweight language model. The model is given
+extra, unused parameters, and it trains them on what it discovers in a
+controlled world full of random events.
+
+In practice, the child lives in a tiny world, gets curious, asks a bigger model
+questions, sleeps to rewrite its own weights, can grow new capacity, and keeps
+track of what it knew and when.
 
 The child is [TinyStories-33M](https://huggingface.co/roneneldan/TinyStories-33M):
 it speaks simple English but knows almost nothing about the world. The world is
