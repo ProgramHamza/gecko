@@ -7,3 +7,4 @@ htmlcov/
 runs/
 *.safetensors
 .env
+bench/results/

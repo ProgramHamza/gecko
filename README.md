@@ -121,6 +121,21 @@ wouldn't have known this" view, with the real weights from each day. Start a
 chat line with `!` to let it continue text instead of answering a question.
 Creature names for your run are printed by `init` and listed in `world.json`.
 
+## Choosing the teacher model
+
+`bench/model_bench.py` tests Ollama models on speed (load time, tokens per
+second, how much of the model fits in VRAM) and on a small auto-graded test:
+easy and hard math, logic, instruction following, and Gecko's own teacher task.
+
+```bash
+source .venv/bin/activate
+python -m bench.model_bench --models llama3.1:8b,qwen3:14b,gemma3:27b --pull
+```
+
+Results go to `bench/results/` as JSON plus a markdown table. A model that
+needs more than `--max-seconds` (default 900) for a single answer is stopped
+early. Use `--only hard` to compare big models on the hard questions only.
+
 ## Experiments to try
 
 Each run gets its own folder. Copy `config.yaml`, change one thing, and give it
