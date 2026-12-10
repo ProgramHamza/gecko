@@ -159,9 +159,10 @@ class ModelResult:
 
 
 class Ollama:
-    def __init__(self, url: str, timeout: float) -> None:
+    def __init__(self, url: str, timeout: float, ctx: int = 16384) -> None:
         self.url = url.rstrip("/")
         self.timeout = timeout
+        self.ctx = ctx
 
     def _post(self, path: str, payload: dict, timeout: float | None = None) -> dict:
         response = requests.post(self.url + path, json=payload, timeout=timeout or self.timeout)
@@ -179,7 +180,7 @@ class Ollama:
     def chat(self, model: str, user: str, system: str | None) -> dict:
         messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user}]
         return self._post("/api/chat", {"model": model, "messages": messages, "stream": False,
-                                        "options": {"temperature": 0, "num_ctx": 8192}, "keep_alive": "10m"})
+                                        "options": {"temperature": 0, "num_ctx": self.ctx}, "keep_alive": "10m"})
 
     def placement(self, model: str) -> tuple[float | None, float | None]:
         response = requests.get(self.url + "/api/ps", timeout=30)
@@ -245,9 +246,21 @@ def markdown_table(summaries: list[dict]) -> str:
     return "\n".join(rows)
 
 
+def load_summaries(folder: Path) -> list[dict]:
+    """Rebuild summaries from every per-model JSON file in a results folder."""
+    summaries = []
+    for path in sorted(folder.glob("*.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["tasks"] = [TaskResult(**t) for t in data.get("tasks", [])]
+        summaries.append(ModelResult(**data).summary())
+    return summaries
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--models", required=True, help="comma-separated Ollama model names")
+    parser.add_argument("--models", default="", help="comma-separated Ollama model names")
+    parser.add_argument("--report", action="store_true", help="only print the table for all saved results")
+    parser.add_argument("--ctx", type=int, default=16384, help="context window (thinking models need room)")
     parser.add_argument("--url", default="http://localhost:11434")
     parser.add_argument("--pull", action="store_true", help="download models that are missing")
     parser.add_argument("--only", default=None, help="comma-separated task groups (easy,hard,logic,instruct,teacher)")
@@ -256,12 +269,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default="bench/results", help="folder for JSON and markdown results")
     args = parser.parse_args(argv)
 
-    client = Ollama(args.url, args.timeout)
+    out = Path(args.out)
+    if args.report:
+        table = markdown_table(load_summaries(out))
+        (out / "summary.md").write_text(table + "\n", encoding="utf-8")
+        print(table)
+        return 0
+    if not args.models:
+        parser.error("--models is required unless --report is given")
+    client = Ollama(args.url, args.timeout, args.ctx)
     tasks = build_tasks()
     if args.only:
         wanted = set(args.only.split(","))
         tasks = [t for t in tasks if t.group in wanted]
-    out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     try:
         installed = client.installed()

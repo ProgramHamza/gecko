@@ -37,3 +37,12 @@ def test_summary_and_table():
     assert summary["score"] == 0.5 and summary["max_seconds"] == 4.0
     assert summary["groups"] == {"easy": "1/1", "hard": "0/1"}
     assert "| m | 0.5 |" in markdown_table([summary])
+
+
+def test_load_summaries_round_trips_saved_results(tmp_path):
+    import json
+    from dataclasses import asdict
+    from bench.model_bench import load_summaries
+    result = ModelResult("hf.co/x/y:Q4", tasks=[TaskResult("a", "easy", True, 1.0, 5, "1")])
+    (tmp_path / "x.json").write_text(json.dumps(asdict(result)), encoding="utf-8")
+    assert load_summaries(tmp_path) == [result.summary()]
