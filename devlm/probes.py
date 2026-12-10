@@ -15,22 +15,66 @@ from devlm.world import EFFECTS, World
 
 DISTRACTORS = 3
 
-# (template, choices, index of the correct choice). {a} and {b} are creature names.
-MILESTONES: dict[str, tuple[str, tuple[str, ...], int]] = {
+# Each milestone is a set of matched questions whose correct answers differ, as in
+# controlled child-development studies (e.g. Sally-Anne plus a "where is it really?"
+# reality check). A set counts as passed only if every question in it is right, so
+# a model that simply prefers one answer string cannot pass.
+# Placeholders: {a} {b} creatures, {c1} {c2} containers, {n} {n_more} {n_less} numbers,
+# {w1} {w2} weathers, {v1} {v2} actions.
+Question = tuple[str, tuple[str, ...], int]   # (prompt, choices, index of the correct choice)
+
+MILESTONES: dict[str, tuple[Question, ...]] = {
     "object_permanence": (
-        "The {a} put a shiny stone in the box and closed the lid. Later, the stone was",
-        (" in the box.", " gone forever.", " up in the sky."), 0),
+        ("The {a} put a shiny stone in the {c1} and closed the lid. Later, the stone was",
+         (" in the {c1}.", " gone forever.", " with the {b}."), 0),
+        ("The {a} put a shiny stone in the {c1} and closed the lid. Then the {b} opened the {c1} "
+         "and took the stone. Now the stone was",
+         (" in the {c1}.", " gone forever.", " with the {b}."), 2),
+    ),
     "false_belief": (
-        "The {a} put a berry in the basket and went away. Then the {b} moved the berry to the cup. "
-        "When the {a} came back, the {a} looked for the berry in the",
-        (" basket.", " cup."), 0),
+        ("The {a} put a berry in the {c1} and went away. Then the {b} moved the berry to the {c2}. "
+         "When the {a} came back, the {a} looked for the berry in the",
+         (" {c1}.", " {c2}."), 0),
+        ("The {a} put a berry in the {c1} and went away. Then the {b} moved the berry to the {c2}. "
+         "The berry was really in the",
+         (" {c1}.", " {c2}."), 1),
+        ("The {a} put a berry in the {c1} and stayed to watch. The {b} moved the berry to the {c2}. "
+         "The {a} looked for the berry in the",
+         (" {c1}.", " {c2}."), 1),
+    ),
     "conservation": (
-        "There were three pebbles in a row. The {a} spread them far apart. Now there were",
-        (" three pebbles.", " more pebbles.", " fewer pebbles."), 0),
+        ("There were {n} pebbles in a row. The {a} spread them far apart. Now there were",
+         (" {n} pebbles.", " {n_more} pebbles.", " {n_less} pebbles."), 0),
+        ("There were {n} pebbles in a row. The {a} took one pebble away. Now there were",
+         (" {n} pebbles.", " {n_more} pebbles.", " {n_less} pebbles."), 2),
+        ("There were {n} pebbles in a row. The {a} added one more pebble. Now there were",
+         (" {n} pebbles.", " {n_more} pebbles.", " {n_less} pebbles."), 1),
+    ),
     "causal_induction": (
-        "Every time it was windy, the {a} jumped. Today it was windy, so the {a}",
-        (" jumped.", " slept.", " cried."), 0),
+        ("Every time it was {w1}, the {a} {v1}. Every time it was {w2}, the {a} {v2}. "
+         "Today it was {w1}, so the {a}",
+         (" {v1}.", " {v2}.", " cried."), 0),
+        ("Every time it was {w1}, the {a} {v1}. Every time it was {w2}, the {a} {v2}. "
+         "Today it was {w2}, so the {a}",
+         (" {v1}.", " {v2}.", " cried."), 1),
+    ),
 }
+
+_CONTAINERS = (("basket", "cup"), ("box", "bag"), ("nest", "jar"), ("bowl", "shoe"))
+_NUMBERS = (("three", "four", "two"), ("four", "five", "three"), ("five", "six", "four"))
+_WEATHERS = (("windy", "sunny"), ("rainy", "snowy"), ("sunny", "rainy"))
+_ACTIONS = (("jumped", "slept"), ("sang", "hid"), ("danced", "sat down"))
+
+
+def _slots(names: Sequence[str], v: int) -> dict[str, str]:
+    c1, c2 = _CONTAINERS[v % len(_CONTAINERS)]
+    if v % 2:                                   # swap roles so no container is always "right"
+        c1, c2 = c2, c1
+    n, n_more, n_less = _NUMBERS[v % len(_NUMBERS)]
+    w1, w2 = _WEATHERS[v % len(_WEATHERS)]
+    v1, v2 = _ACTIONS[v % len(_ACTIONS)]
+    return {"a": names[v % len(names)], "b": names[(v + 1) % len(names)], "c1": c1, "c2": c2,
+            "n": n, "n_more": n_more, "n_less": n_less, "w1": w1, "w2": w2, "v1": v1, "v2": v2}
 
 
 @dataclass(frozen=True)
@@ -78,13 +122,15 @@ def fact_probes(world: World) -> tuple[ProbeItem, ...]:
 
 
 def milestone_probes(world: World, variants: int) -> tuple[ProbeItem, ...]:
+    """Item ids are <milestone>/<variant>/<question>; one variant is one matched set."""
     names = world.names()
     items = []
-    for name, (template, choices, answer) in MILESTONES.items():
+    for name, questions in MILESTONES.items():
         for v in range(variants):
-            a, b = names[v % len(names)], names[(v + 1) % len(names)]
-            prompt = template.format(a=a, b=b)
-            items.append(ProbeItem(f"{name}/{v}", f"milestone:{name}", prompt, choices, answer))
+            slots = _slots(names, v)
+            for k, (template, choices, answer) in enumerate(questions):
+                items.append(ProbeItem(f"{name}/{v}/{k}", f"milestone:{name}", template.format(**slots),
+                                       tuple(c.format(**slots) for c in choices), answer))
     return tuple(items)
 
 
@@ -112,8 +158,11 @@ def known_facts(results: Iterable[ProbeResult | Mapping]) -> dict[str, bool]:
 
 
 def milestone_scores(results: Iterable[ProbeResult]) -> dict[str, float]:
-    grouped: dict[str, list[bool]] = defaultdict(list)
+    """Share of matched sets in which every question was answered correctly."""
+    sets: dict[str, dict[str, bool]] = defaultdict(dict)
     for r in results:
         if r.category.startswith("milestone:"):
-            grouped[r.category.split(":", 1)[1]].append(r.correct)
-    return {name: sum(v) / len(v) for name, v in grouped.items()}
+            name = r.category.split(":", 1)[1]
+            set_id = r.item_id.rsplit("/", 1)[0]
+            sets[name][set_id] = sets[name].get(set_id, True) and r.correct
+    return {name: sum(passed.values()) / len(passed) for name, passed in sets.items()}
