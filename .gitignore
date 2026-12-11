@@ -8,3 +8,4 @@ runs/
 *.safetensors
 .env
 bench/results/
+*.stackdump
