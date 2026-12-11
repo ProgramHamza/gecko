@@ -19,7 +19,11 @@ learns, it learns here.
 
 1. **Perceive.** The meadow produces ~10 events ("It was rainy. The zibo hummed.").
    Some follow hidden rules, some are random noise. The child scores how
-   surprising each one is (its prediction error).
+   surprising each one is (its prediction error). It also sees a few everyday
+   scenes (`world.scenes_per_day`): something is hidden, moved while its owner
+   sleeps, counted, or follows a pattern. They use different objects than the
+   milestone tests, so passing a test means the idea transferred. Set
+   `scenes_per_day: 0` for a control run that never sees them.
 2. **Wonder.** Curiosity picks what to ask about: things never seen before first,
    then the things it is currently improving at fastest (learning progress).
 3. **Ask.** The child guesses an answer itself, then the teacher (a bigger model)
@@ -30,8 +34,10 @@ learns, it learns here.
    memories are still badly predicted, it can switch on a new growth module.
 5. **Get tested.** Every fact is probed twice (a question and a fill-in sentence),
    plus developmental milestones: object permanence, false belief, conservation
-   and causal induction. All scored by likelihood, so no instruction following
-   is needed.
+   and causal induction. Each milestone is a set of matched questions whose
+   answers differ, and it only counts if the whole set is right, so favouring one
+   word cannot pass. All scored by likelihood, so no instruction following is
+   needed.
 6. **Remember learning it.** Facts that became known today get an autobiographical
    memory: "On day 6, I learned that when it is rainy, the zibo hums."
 7. **Self-knowledge.** It is asked "N days ago, did I know this?" and

@@ -122,3 +122,16 @@ def test_lessons_prefer_untaught_facts():
     taught = [f.id for f in WORLD.introduced_facts(1)][:-1]
     picked = pick_lesson_facts(WORLD, 1, taught, 1, random.Random(0))
     assert picked == [WORLD.introduced_facts(1)[-1]]
+
+
+def test_ollama_think_setting_is_sent_and_defaults_to_off(monkeypatch):
+    sent = []
+
+    def fake_post(url, json, timeout):
+        sent.append(json)
+        return FakeResponse({"message": {"content": FACT.statement()}})
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    OllamaTeacher(TeacherConfig(model="tiny")).explain(QUESTION, WORLD, 1)
+    OllamaTeacher(TeacherConfig(model="tiny", think=True)).explain(QUESTION, WORLD, 1)
+    assert [p["think"] for p in sent] == [False, True]

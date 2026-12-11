@@ -13,7 +13,7 @@ from typing import Any, Iterable, Mapping
 
 from devlm.run_files import append_jsonl, read_jsonl
 
-EPISODE_KINDS = ("observation", "introduction", "question", "attempt", "teacher", "lesson", "autobio")
+EPISODE_KINDS = ("observation", "introduction", "question", "attempt", "teacher", "lesson", "autobio", "scene")
 
 
 @dataclass(frozen=True)

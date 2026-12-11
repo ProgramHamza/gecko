@@ -41,6 +41,7 @@ world:
   arrival_days: [8, 16, 24]   # new creatures arrive: early / middle / late (learning-to-learn test)
   rules_per_creature: 2
   observations_per_day: 10
+  scenes_per_day: 3      # everyday mini-stories (hiding, moving, counting); 0 = control run
   noise_ratio: 0.2            # share of events that happen for no reason
 
 curiosity:
@@ -56,7 +57,8 @@ teacher:
   max_words: 40
   lessons_per_day: 1
   timeout_seconds: 120
-  effort: low                  # Claude only: low | medium | high | xhigh | max
+  effort: low          # Claude only: low | medium | high | xhigh | max
+  think: false         # Ollama thinking models: true = reason first (smarter, much slower)
 
 probes:
   metacog_lags: [1, 3, 5]      # "did I know this 1 / 3 / 5 days ago?"

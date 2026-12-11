@@ -152,6 +152,7 @@ class OllamaTeacher(LLMTeacher):
             "model": self.cfg.model,
             "stream": False,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "think": self.cfg.think,
             "options": {"temperature": 0.7},
         }
         try:

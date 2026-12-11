@@ -72,3 +72,11 @@ def test_save_and_reload_round_trip(tmp_path):
     save_config(cfg, path)
     assert load_config(path) == cfg
     assert config_to_dict(cfg)["probes"]["metacog_lags"] == [2, 4]
+
+
+def test_scenes_per_day_must_not_be_negative(tmp_path):
+    from conftest import small_config_dict
+    data = small_config_dict(tmp_path)
+    data["world"]["scenes_per_day"] = -1
+    with pytest.raises(ConfigError):
+        config_from_dict(data)

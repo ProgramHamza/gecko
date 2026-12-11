@@ -23,6 +23,7 @@ def _observations(episodes: Sequence[Episode]) -> list[str]:
     lines = [f"- {e.text}" for e in seen if e.kind == "introduction"]
     ranked = sorted((e for e in seen if e.kind == "observation"), key=lambda e: -(e.surprise or 0.0))
     lines += [f"- {e.text} _(surprise {_fmt(e.surprise)})_" for e in ranked[:TOP_OBSERVATIONS]]
+    lines += [f"- {e.text}" for e in episodes if e.kind == "scene"]
     return lines or ["- (nothing)"]
 
 

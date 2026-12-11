@@ -65,6 +65,7 @@ class WorldConfig:
     arrival_days: tuple[int, ...] = (8, 16, 24)
     rules_per_creature: int = 2
     observations_per_day: int = 10
+    scenes_per_day: int = 3          # everyday mini-stories; 0 = control run without them
     noise_ratio: float = 0.2
 
 
@@ -85,6 +86,7 @@ class TeacherConfig:
     lessons_per_day: int = 1
     timeout_seconds: float = 120.0
     effort: str = "low"
+    think: bool = False          # let thinking models (Qwen3, gpt-oss...) reason first: smarter but slower
 
 
 @dataclass(frozen=True)
@@ -211,6 +213,7 @@ def validate(cfg: Config) -> Config:
         (1 <= cfg.world.rules_per_creature <= MAX_RULES_PER_CREATURE,
          f"world.rules_per_creature must be between 1 and {MAX_RULES_PER_CREATURE}"),
         (cfg.world.observations_per_day >= 1, "world.observations_per_day must be >= 1"),
+        (cfg.world.scenes_per_day >= 0, "world.scenes_per_day must be >= 0"),
         (0.0 <= cfg.world.noise_ratio < 1.0, "world.noise_ratio must be in [0, 1)"),
         (all(d >= 2 for d in cfg.world.arrival_days), "world.arrival_days must all be >= 2"),
         (cfg.curiosity.questions_per_day >= 0, "curiosity.questions_per_day must be >= 0"),

@@ -22,7 +22,7 @@ from devlm.config import GrowthConfig, SleepConfig
 from devlm.memory import Episode
 from devlm.protocols import Learner, TrainSpec
 
-SALIENT_KINDS = ("teacher", "lesson", "autobio", "introduction")
+SALIENT_KINDS = ("teacher", "lesson", "autobio", "introduction", "scene")
 
 
 @dataclass(frozen=True)
@@ -45,7 +45,7 @@ def training_texts(e: Episode) -> list[str]:
     if e.kind == "autobio":
         when = e.meta.get("when_question")
         return [e.text] + ([f"{when} {e.meta.get('day_learned')}."] if when else [])
-    if e.kind in ("lesson", "introduction", "observation"):
+    if e.kind in ("lesson", "introduction", "observation", "scene"):
         return [e.text]
     return []
 

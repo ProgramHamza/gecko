@@ -90,3 +90,14 @@ def test_plan_with_day_ignores_old_unpicked_observations():
                 new.make("observation", "today", "world", surprise=5.0)]
     plan = plan_sleep(episodes, [], SleepConfig(surprise_quantile=0.0), [], random.Random(0), day=2)
     assert plan.new_texts == ("today",)
+
+
+def test_scenes_are_rehearsed_as_new_and_old_memories():
+    from devlm.memory import Episode
+    scene = Episode("d001-0001", 1, "scene", "The mena hid an acorn under the hat.", "world")
+    assert training_texts(scene) == [scene.text]
+    plan = plan_sleep([scene], [], SleepConfig(), [], random.Random(0))
+    assert plan.new_texts == (scene.text,)
+    fresh = [Episode(f"d002-000{n}", 2, "scene", f"The tase hid a leaf under the log {n}.", "world") for n in range(4)]
+    later = plan_sleep([scene, *fresh], ["d001-0001"], SleepConfig(replay_ratio=1.0), [], random.Random(0))
+    assert later.replay_texts == (scene.text,)

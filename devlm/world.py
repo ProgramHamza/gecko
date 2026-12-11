@@ -12,6 +12,9 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from devlm.config import WorldConfig
+from devlm.scenes import SCENE_KINDS, make_scene
+
+SCENE_STREAM = 5_000_011      # offset that keeps scene randomness apart from the observations
 
 
 @dataclass(frozen=True)
@@ -113,7 +116,7 @@ class Fact:
 @dataclass(frozen=True)
 class WorldEvent:
     text: str
-    kind: str                  # observation | introduction
+    kind: str                  # observation | introduction | scene
     subject: str
     effect_base: str | None
     context_key: str | None
@@ -134,6 +137,7 @@ class World:
     facts: tuple[Fact, ...]
     observations_per_day: int
     noise_ratio: float
+    scenes_per_day: int = 0
 
     def present(self, day: int) -> tuple[Creature, ...]:
         return tuple(c for c in self.creatures if c.introduced_day <= day)
@@ -160,7 +164,23 @@ class World:
         events = [_introduction(c) for c in present if c.introduced_day == day]
         if present:
             events.extend(self._moment(rng, weather, present) for _ in range(self.observations_per_day))
+        events.extend(self._scenes(day, present))
         return DayEvents(day=day, weather=weather, events=tuple(events))
+
+    def _scenes(self, day: int, present: tuple[Creature, ...]) -> list[WorldEvent]:
+        """Own random stream, so switching scenes on or off never changes the observations."""
+        if not present:
+            return []
+        rng = random.Random(self.seed * 100_003 + day + SCENE_STREAM)
+        names = [c.name for c in present]
+        scenes = []
+        for i in range(self.scenes_per_day):
+            kind = SCENE_KINDS[(day * self.scenes_per_day + i) % len(SCENE_KINDS)]
+            a = rng.choice(names)
+            others = [n for n in names if n != a]
+            b = rng.choice(others) if others else "wind"
+            scenes.append(WorldEvent(make_scene(kind, rng, a, b), "scene", a, None, None, None))
+        return scenes
 
     def _moment(self, rng: random.Random, weather: str, present: tuple[Creature, ...]) -> WorldEvent:
         creature = rng.choice(present)
@@ -181,6 +201,7 @@ class World:
             "seed": self.seed,
             "observations_per_day": self.observations_per_day,
             "noise_ratio": self.noise_ratio,
+            "scenes_per_day": self.scenes_per_day,
             "creatures": [vars(c) for c in self.creatures],
             "facts": [vars(f) for f in self.facts],
         }
@@ -194,6 +215,7 @@ class World:
                 facts=tuple(Fact(**f) for f in data["facts"]),
                 observations_per_day=int(data["observations_per_day"]),
                 noise_ratio=float(data["noise_ratio"]),
+                scenes_per_day=int(data.get("scenes_per_day", 0)),
             )
         except (KeyError, TypeError) as exc:
             raise ValueError(f"world.json is malformed: {exc}") from exc
@@ -263,4 +285,5 @@ def build_world(cfg: WorldConfig) -> World:
         facts=tuple(facts),
         observations_per_day=cfg.observations_per_day,
         noise_ratio=cfg.noise_ratio,
+        scenes_per_day=cfg.scenes_per_day,
     )
