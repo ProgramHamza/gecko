@@ -51,7 +51,7 @@ curiosity:
 
 teacher:
   backend: ollama              # ollama (local, free) | anthropic (Claude API) | scripted (no LLM)
-  model: llama3.1:8b           # Ollama model name
+  model: hf.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF:UD-Q4_K_XL   # 3.9 GB, scored 1.0 in bench/, 1.6 s per answer
   anthropic_model: claude-opus-5-5
   ollama_url: http://localhost:11434
   max_words: 40
