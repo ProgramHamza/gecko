@@ -10,3 +10,4 @@ runs/
 bench/results/
 *.stackdump
 experiments/results/
+logs/
