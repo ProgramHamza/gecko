@@ -16,7 +16,7 @@ Still running on the PC (tmux session `bench`):
 
 ## Next steps
 
-0. **Audit fixes (done, see `docs/audit/`)**: calibrated probes and permanent control creatures, honest metacognition, disjoint scenes with a neutral control, validated teacher replies, keyed RNG streams and provenance in `run_info.json`, crash recovery with a run lock, held-out growth trigger, shared-window learning-to-learn. Open: multiple seeds (F12), balanced lesson scheduling for learning-to-learn, a GPU run to check bf16 determinism.
+0. **Audit fixes (done)**: calibrated probes and permanent control creatures, honest metacognition, disjoint scenes with a neutral control, validated teacher replies, keyed RNG streams and provenance in `run_info.json`, crash recovery with a run lock, held-out growth trigger, shared-window learning-to-learn. Open: multiple seeds (F12), balanced lesson scheduling for learning-to-learn, a GPU run to check bf16 determinism.
 
 1. **Scenes in the world** (done, kept for the record).
    - Add small everyday events in which creatures hide, move and count seeds, plus morning/evening routines, so the child can learn the milestone abilities from experience.
