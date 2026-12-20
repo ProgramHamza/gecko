@@ -89,6 +89,15 @@ def test_items_without_a_neutral_prompt_keep_raw_scores():
     assert result.correct and result.raw_correct is True
 
 
+def test_object_permanence_q0_mentions_the_second_creature_neutrally():
+    for v in range(3):
+        q0 = [i for i in milestone_probes(WORLD, 3) if i.id == f"object_permanence/{v}/0"][0]
+        q1 = [i for i in milestone_probes(WORLD, 3) if i.id == f"object_permanence/{v}/1"][0]
+        b = WORLD.names()[(v + 1) % len(WORLD.names())]
+        assert b in q0.prompt and b in q0.choices[2] and b in q1.prompt
+        assert f"{b} took" not in q0.prompt and "took" not in q0.prompt      # nothing happened to the stone
+
+
 def test_milestones_cover_every_template():
     items = milestone_probes(WORLD, variants=2)
     assert len(items) == 2 * sum(len(questions) for questions in MILESTONES.values())

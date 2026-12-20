@@ -21,6 +21,7 @@ from typing import Iterable, Sequence
 from devlm.config import GrowthConfig, SleepConfig
 from devlm.memory import Episode
 from devlm.protocols import Learner, TrainSpec
+from devlm.rngs import derive_seed
 
 SALIENT_KINDS = ("teacher", "lesson", "autobio", "introduction", "scene")
 
@@ -56,8 +57,12 @@ def quantile(values: Sequence[float], q: float) -> float:
 
 
 def plan_sleep(episodes: Sequence[Episode], consolidated: Iterable[str], cfg: SleepConfig,
-               rehearsal_pool: Sequence[str], rng: random.Random, day: int | None = None) -> SleepPlan:
-    """If `day` is given, only that day's observations are candidates (old unpicked ones are not revisited)."""
+               rehearsal_pool: Sequence[str], rng: random.Random, day: int | None = None,
+               rehearsal_rng: random.Random | None = None) -> SleepPlan:
+    """If `day` is given, only that day's observations are candidates (old unpicked ones are not revisited).
+
+    `rng` draws the replay sample and `rehearsal_rng` (default: the same stream) the rehearsal sample, so
+    changing the rehearsal settings never changes which old memories are replayed."""
     done = set(consolidated)
     fresh = [e for e in episodes if e.id not in done]
     salient = [e for e in fresh if e.kind in SALIENT_KINDS]
@@ -74,7 +79,8 @@ def plan_sleep(episodes: Sequence[Episode], consolidated: Iterable[str], cfg: Sl
     old = [t for e in episodes if e.id in done and e.kind in SALIENT_KINDS for t in training_texts(e)]
     replay = _sample(old, min(budget, round(len(new_texts) * cfg.replay_ratio)), rng)
     budget -= len(replay)
-    rehearsal = _sample(list(rehearsal_pool), min(budget, round(len(new_texts) * cfg.rehearsal_ratio)), rng)
+    rehearsal = _sample(list(rehearsal_pool), min(budget, round(len(new_texts) * cfg.rehearsal_ratio)),
+                        rehearsal_rng or rng)
     return SleepPlan(new_texts, tuple(replay), tuple(rehearsal), ids)
 
 
@@ -113,7 +119,8 @@ def run_sleep(learner: Learner, plan: SleepPlan, sleep_cfg: SleepConfig, growth_
     if should_grow(loss_after, growth_cfg, day, last_growth_day) and learner.grow():
         grew = True
         extra = learner.train(plan.new_texts + plan.replay_texts,
-                              TrainSpec.from_sleep(sleep_cfg, mode="growth_only"), seed=seed + 1)
+                              TrainSpec.from_sleep(sleep_cfg, mode="growth_only"),
+                              seed=derive_seed(seed, "growth-pass"))
         steps += extra.steps
         loss_after = _mean_surprise(learner, plan.new_texts)
     return {**record, "grew": grew, "steps": steps, "loss_before": round(loss_before, 4),

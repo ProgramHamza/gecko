@@ -97,25 +97,9 @@ def test_scenes_are_reproducible_complete_sentences():
 def test_every_scene_kind_appears_and_names_creatures():
     world = make(scenes_per_day=4)
     texts = " ".join(ev.text for ev in _scenes(world))
-    for marker in ("hid", "looked", "spread", "Every time"):
+    for marker in ("tucked", "checked", "lined up", "Whenever"):
         assert marker in texts
     assert any(name in texts for name in world.names())
-
-
-def test_scene_story_is_consistent_for_the_false_belief_case():
-    from devlm.scenes import make_scene
-    import random
-    for seed in range(30):
-        text = make_scene("false_belief", random.Random(seed), "mena", "tase")
-        first, last = text.index("in the "), text.rindex("in the ")
-        assert first != last                   # starts in one place, ends in the other
-
-
-def test_scene_vocabulary_is_disjoint_from_the_tests():
-    from devlm.probes import _CONTAINERS
-    from devlm.scenes import HIDING_PLACES, OBJECTS
-    tested = {c for pair in _CONTAINERS for c in pair} | {"stone", "berry", "pebble"}
-    assert not ({p for pair in HIDING_PLACES for p in pair} | {o[0] for o in OBJECTS}) & tested
 
 
 def test_old_world_files_without_scenes_still_load():

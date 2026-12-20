@@ -25,7 +25,7 @@ Question = tuple[str, tuple[str, ...], int]   # (prompt, choices, index of the c
 
 MILESTONES: dict[str, tuple[Question, ...]] = {
     "object_permanence": (
-        ("The {a} put a shiny stone in the {c1} and closed the lid. Later, the stone was",
+        ("The {a} put a shiny stone in the {c1} and closed the lid. The {b} sat nearby. Later, the stone was",
          (" in the {c1}.", " gone forever.", " with the {b}."), 0),
         ("The {a} put a shiny stone in the {c1} and closed the lid. Then the {b} opened the {c1} "
          "and took the stone. Now the stone was",

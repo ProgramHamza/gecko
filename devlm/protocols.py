@@ -46,8 +46,15 @@ class Learner(Protocol):
     def score_choices(self, prompt: str, choices: Sequence[str]) -> list[float]:
         """Mean log-probability of each continuation given the prompt."""
 
-    def generate(self, prompt: str, max_new_tokens: int | None = None, stop_at_newline: bool = True) -> str:
-        """Sample a continuation."""
+    def generate(self, prompt: str, max_new_tokens: int | None = None, stop_at_newline: bool = True,
+                 seed: int | None = None) -> str:
+        """Sample a continuation. The same seed gives the same text for the same weights."""
+
+    def reseed(self, seed: int) -> None:
+        """Reset the global random state (called at the top of every simulated day)."""
+
+    def provenance(self) -> dict:
+        """What was loaded: model and tokenizer names, requested and resolved revisions, device."""
 
     def train(self, texts: Sequence[str], spec: TrainSpec, seed: int = 0) -> TrainResult:
         """Update weights on the texts."""

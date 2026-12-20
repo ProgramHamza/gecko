@@ -111,3 +111,39 @@ def test_snapshot_from_a_different_growth_config_is_rejected(tmp_path):
     make_child(growth=True).save(path)
     with pytest.raises(ValueError, match="does not match"):
         make_child(growth=False).load(path)
+
+
+# ---- reproducibility ---------------------------------------------------------------
+
+def test_generate_with_a_seed_is_reproducible_and_leaves_the_global_random_state_alone():
+    child = make_child()
+    first = child.generate("Once upon", max_new_tokens=12, seed=5)
+    torch.manual_seed(123)
+    state = torch.get_rng_state()
+    again = child.generate("Once upon", max_new_tokens=12, seed=5)
+    assert again == first
+    assert torch.equal(torch.get_rng_state(), state)          # the seed was scoped to the call
+    others = {child.generate("Once upon", max_new_tokens=12, seed=s) for s in range(6)}
+    assert len(others) > 1                                     # different seeds do change the text
+
+
+def test_reseed_makes_unseeded_sampling_repeatable():
+    child = make_child()
+    child.reseed(11)
+    a = child.generate("Once upon", max_new_tokens=10)
+    child.reseed(11)
+    assert child.generate("Once upon", max_new_tokens=10) == a
+
+
+def test_empty_prompt_is_rejected_and_empty_text_has_no_surprise():
+    child = make_child()
+    with pytest.raises(ValueError, match="non-empty"):
+        child.generate("")
+    assert child.surprise([""]) == [0.0]
+    scores = child.surprise(["", "a b c", "   "])
+    assert scores[0] == 0.0 and scores[2] == 0.0 and scores[1] > 0.0
+
+
+def test_provenance_names_the_model_and_device():
+    info = make_child().provenance()
+    assert info["device"] == "cpu" and info["parameters"] > 0 and "model_commit" in info

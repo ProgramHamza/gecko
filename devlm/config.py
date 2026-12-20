@@ -14,6 +14,7 @@ TRAIN_MODES = ("full", "growth_only", "base_only")
 CURIOSITY_STRATEGIES = ("surprise", "learning_progress", "random")
 TEACHER_BACKENDS = ("scripted", "ollama", "anthropic")
 GROWTH_ORDERS = ("top_down", "bottom_up")
+SCENE_MODES = ("developmental", "neutral", "none")
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 MAX_RULES_PER_CREATURE = 4
 MIN_CONTROL_FACTS = 6
@@ -28,6 +29,8 @@ class ConfigError(ValueError):
 class ChildConfig:
     model_name: str = "roneneldan/TinyStories-33M"
     tokenizer_name: str = "EleutherAI/gpt-neo-125M"
+    model_revision: str = "2ad0a164221b7c4d21cac7c46aec74f6f98dbfc8"       # pinned commit ("" = latest)
+    tokenizer_revision: str = "21def0189f5705e2521767faed922f1f15e7d7db"
     device: str = "auto"
     max_length: int = 256
     generation_tokens: int = 40
@@ -67,6 +70,7 @@ class WorldConfig:
     rules_per_creature: int = 2
     observations_per_day: int = 10
     scenes_per_day: int = 3          # everyday mini-stories per day
+    scene_mode: str = "developmental"   # developmental | neutral (matched control) | none (debugging only)
     control_facts: int = 6           # rules of never-introduced creatures, probed every day (0 = off)
     noise_ratio: float = 0.2
 
@@ -76,6 +80,7 @@ class CuriosityConfig:
     strategy: str = "learning_progress"
     questions_per_day: int = 4
     window: int = 3
+    exploration_bonus: float = 1.0     # priority of a topic never seen before, in units of surprise (nats)
 
 
 @dataclass(frozen=True)
@@ -88,6 +93,7 @@ class TeacherConfig:
     lessons_per_day: int = 1
     timeout_seconds: float = 120.0
     effort: str = "low"
+    seed: int = 0                # passed to Ollama so the same prompt gives the same reply (Claude has no seed)
     think: bool = False          # let thinking models (Qwen3, gpt-oss...) reason first: smarter but slower
 
 
@@ -216,12 +222,14 @@ def validate(cfg: Config) -> Config:
          f"world.rules_per_creature must be between 1 and {MAX_RULES_PER_CREATURE}"),
         (cfg.world.observations_per_day >= 1, "world.observations_per_day must be >= 1"),
         (cfg.world.scenes_per_day >= 0, "world.scenes_per_day must be >= 0"),
+        (cfg.world.scene_mode in SCENE_MODES, f"world.scene_mode must be one of {SCENE_MODES}"),
         (cfg.world.control_facts == 0 or cfg.world.control_facts >= MIN_CONTROL_FACTS,
          f"world.control_facts must be 0 (off) or at least {MIN_CONTROL_FACTS}"),
         (0.0 <= cfg.world.noise_ratio < 1.0, "world.noise_ratio must be in [0, 1)"),
         (all(d >= 2 for d in cfg.world.arrival_days), "world.arrival_days must all be >= 2"),
         (cfg.curiosity.questions_per_day >= 0, "curiosity.questions_per_day must be >= 0"),
         (cfg.curiosity.window >= 1, "curiosity.window must be >= 1"),
+        (cfg.curiosity.exploration_bonus >= 0, "curiosity.exploration_bonus must be >= 0"),
         (cfg.teacher.max_words >= 5, "teacher.max_words must be >= 5"),
         (cfg.teacher.lessons_per_day >= 0, "teacher.lessons_per_day must be >= 0"),
         (cfg.teacher.timeout_seconds > 0, "teacher.timeout_seconds must be > 0"),

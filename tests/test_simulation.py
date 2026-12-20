@@ -166,3 +166,22 @@ def test_forgotten_never_lists_controls_or_unintroduced_facts(small_config):
     table = {control.id: {0: True, 1: False}, later.id: {0: True, 1: False}, introduced.id: {0: True, 1: False}}
     metrics = sim._metrics(1, [], table, None, None, [])
     assert metrics["forgotten"] == [introduced.id]
+
+
+def test_neutral_scene_control_matches_training_volume_and_replay(small_config):
+    """scene_mode neutral keeps the number and length of scenes, so every night trains the same amount."""
+    from devlm.config import WorldConfig
+    records = {}
+    for mode in ("developmental", "neutral"):
+        cfg = dataclasses.replace(small_config, run_name=mode,
+                                  world=dataclasses.replace(small_config.world, scene_mode=mode))
+        paths, sim = start(cfg)
+        sim.run(5)
+        records[mode] = read_jsonl(paths.sleep)
+    keys = ("n_new", "n_replay", "n_rehearsal", "steps")
+    for dev, neutral in zip(records["developmental"], records["neutral"]):
+        assert [dev[k] for k in keys] == [neutral[k] for k in keys]
+    scene_texts = {m: [e.text for e in MemoryStore(run_paths(small_config.runs_dir, m).memory).episodes
+                       if e.kind == "scene"] for m in records}
+    assert len(scene_texts["developmental"]) == len(scene_texts["neutral"]) > 0
+    assert scene_texts["developmental"] != scene_texts["neutral"]

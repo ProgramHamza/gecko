@@ -14,6 +14,8 @@ from devlm.diary import render_day
 from devlm.memory import Episode, EpisodeFactory, MemoryStore
 from devlm.probes import fact_probes, known_facts, milestone_probes, milestone_scores, run_probes
 from devlm.protocols import Learner
+from devlm.provenance import collect as collect_provenance
+from devlm.rngs import component_rng, derive_seed
 from devlm.run_files import JSONL_LOGS, RunPaths, append_jsonl, drop_records_after, read_json, read_jsonl, write_json
 from devlm.sleep import plan_sleep, run_sleep
 from devlm.teacher import Question, Teacher, pick_lesson_facts
@@ -39,12 +41,13 @@ def _known_by(results, suffix: str, introduced: set[str]) -> int:
     return len({r.fact_id for r in results if r.item_id.endswith(suffix) and r.correct and r.fact_id in introduced})
 
 
-def make_rehearsal(learner: Learner, count: int, max_new_tokens: int) -> list[str]:
+def make_rehearsal(learner: Learner, count: int, max_new_tokens: int, seed: int = 0) -> list[str]:
     """Stories written by the untouched day-0 model, replayed later so it keeps its language."""
     stories = []
     for i in range(count):
         prompt = REHEARSAL_PROMPTS[i % len(REHEARSAL_PROMPTS)]
-        story = learner.generate(prompt, max_new_tokens=max_new_tokens, stop_at_newline=False)
+        story = learner.generate(prompt, max_new_tokens=max_new_tokens, stop_at_newline=False,
+                                 seed=derive_seed(seed, "rehearsal", i))
         if story:
             stories.append(f"{prompt} {story}")
     return stories
@@ -58,8 +61,11 @@ def initialise_run(cfg: Config, paths: RunPaths, learner: Learner) -> World:
     save_config(cfg, paths.config)
     world = build_world(cfg.world)
     write_json(paths.world, world.to_dict())
+    write_json(paths.run_info, collect_provenance(cfg, learner))
     log.info("Writing %d rehearsal stories with the day-0 model...", cfg.sleep.rehearsal_pool)
-    write_json(paths.rehearsal, make_rehearsal(learner, cfg.sleep.rehearsal_pool, cfg.child.generation_tokens * 2))
+    learner.reseed(derive_seed(cfg.seed, 0, "torch"))
+    write_json(paths.rehearsal, make_rehearsal(learner, cfg.sleep.rehearsal_pool, cfg.child.generation_tokens * 2,
+                                               cfg.seed))
     Simulation(cfg, paths, world, learner, teacher=None).close_day(0, None, [], EpisodeFactory(0), None)
     return world
 
@@ -101,18 +107,23 @@ class Simulation:
         return start + days
 
     def run_day(self, day: int) -> dict:
-        rng = random.Random(self.cfg.seed * 7919 + day)
+        """One day. Every component draws from its own keyed stream (seed, day, component), so changing one
+        (say the curiosity strategy) never shifts another, and a resumed run repeats a continuous one."""
+        seed = self.cfg.seed
+        self.learner.reseed(derive_seed(seed, day, "torch"))
         factory = EpisodeFactory(day)
         events = self.world.day_events(day)
         observed = self._perceive(events, factory)
-        new = observed + self._ask(observed, day, factory, rng) + self._lessons(day, factory, rng)
+        new = (observed + self._ask(observed, day, factory, component_rng(seed, day, "curiosity"))
+               + self._lessons(day, factory, component_rng(seed, day, "lessons")))
         sleep_records = read_jsonl(self.paths.sleep)
         consolidated = [i for r in sleep_records for i in r.get("episode_ids", [])]
         grown_days = [int(r["day"]) for r in sleep_records if r.get("grew")]
-        plan = plan_sleep(self.memory.episodes + tuple(new), consolidated, self.cfg.sleep, self.rehearsal, rng,
-                          day=day)
+        plan = plan_sleep(self.memory.episodes + tuple(new), consolidated, self.cfg.sleep, self.rehearsal,
+                          component_rng(seed, day, "replay"), day=day,
+                          rehearsal_rng=component_rng(seed, day, "rehearsal"))
         sleep_record = run_sleep(self.learner, plan, self.cfg.sleep, self.cfg.growth, day,
-                                 max(grown_days) if grown_days else None, seed=self.cfg.seed + day)
+                                 max(grown_days) if grown_days else None, seed=derive_seed(seed, day, "training"))
         return self.close_day(day, events, new, factory, sleep_record)
 
     # ---- daytime ----------------------------------------------------------
@@ -131,9 +142,10 @@ class Simulation:
              rng: random.Random) -> list[Episode]:
         picked = select_observations(observed, self.memory.episodes, day, self.cfg.curiosity, rng)
         episodes = []
-        for obs in picked:
+        for index, obs in enumerate(picked):
             question = why_question(obs)
-            attempt = self.learner.generate(f"Q: {question}\nA:")
+            attempt = self.learner.generate(f"Q: {question}\nA:",
+                                            seed=derive_seed(self.cfg.seed, day, "generation", index))
             fact = self.world.fact(obs.fact_id) if obs.fact_id else None
             answer = self.teacher.explain(Question(question, attempt, str(obs.meta["subject"]), fact),
                                           self.world, day)

@@ -30,6 +30,10 @@ class RunPaths:
         return self.root / "state.json"
 
     @property
+    def run_info(self) -> Path:
+        return self.root / "run_info.json"
+
+    @property
     def rehearsal(self) -> Path:
         return self.root / "rehearsal.json"
 

@@ -14,7 +14,7 @@ from typing import Any, Mapping
 
 from devlm.config import WorldConfig
 from devlm.rngs import stable_rng
-from devlm.scenes import SCENE_KINDS, make_scene
+from devlm.scenes import SCENE_KINDS, make_neutral_scene, make_scene
 
 SCENE_STREAM = 5_000_011      # offset that keeps scene randomness apart from the observations
 NEVER_INTRODUCED = 10 ** 9    # "arrival day" of the permanent control creatures
@@ -141,6 +141,7 @@ class World:
     observations_per_day: int
     noise_ratio: float
     scenes_per_day: int = 0
+    scene_mode: str = "developmental"
     control_creatures: tuple[Creature, ...] = ()
     control_facts: tuple[Fact, ...] = ()
 
@@ -178,8 +179,10 @@ class World:
         return DayEvents(day=day, weather=weather, events=tuple(events))
 
     def _scenes(self, day: int, present: tuple[Creature, ...]) -> list[WorldEvent]:
-        """Own random stream, so switching scenes on or off never changes the observations."""
-        if not present:
+        """Own random streams, so the scene mode never changes the observations or which creatures appear.
+
+        `neutral` writes meadow vignettes of the same count, creatures and length as the developmental scenes."""
+        if not present or self.scene_mode == "none":
             return []
         rng = random.Random(self.seed * 100_003 + day + SCENE_STREAM)
         names = [c.name for c in present]
@@ -189,7 +192,10 @@ class World:
             a = rng.choice(names)
             others = [n for n in names if n != a]
             b = rng.choice(others) if others else "wind"
-            scenes.append(WorldEvent(make_scene(kind, rng, a, b), "scene", a, None, None, None))
+            text = make_scene(kind, stable_rng(f"{self.seed}:{day}:{i}:scene"), a, b)
+            if self.scene_mode == "neutral":
+                text = make_neutral_scene(stable_rng(f"{self.seed}:{day}:{i}:neutral"), a, b, len(text.split()))
+            scenes.append(WorldEvent(text, "scene", a, None, None, None))
         return scenes
 
     def _moment(self, rng: random.Random, weather: str, present: tuple[Creature, ...]) -> WorldEvent:
@@ -212,6 +218,7 @@ class World:
             "observations_per_day": self.observations_per_day,
             "noise_ratio": self.noise_ratio,
             "scenes_per_day": self.scenes_per_day,
+            "scene_mode": self.scene_mode,
             "creatures": [vars(c) for c in self.creatures],
             "facts": [vars(f) for f in self.facts],
             "control_creatures": [vars(c) for c in self.control_creatures],
@@ -228,6 +235,7 @@ class World:
                 observations_per_day=int(data["observations_per_day"]),
                 noise_ratio=float(data["noise_ratio"]),
                 scenes_per_day=int(data.get("scenes_per_day", 0)),
+                scene_mode=str(data.get("scene_mode", "developmental")),
                 control_creatures=tuple(Creature(**c) for c in data.get("control_creatures", [])),
                 control_facts=tuple(Fact(**f) for f in data.get("control_facts", [])),
             )
@@ -301,6 +309,7 @@ def build_world(cfg: WorldConfig) -> World:
         observations_per_day=cfg.observations_per_day,
         noise_ratio=cfg.noise_ratio,
         scenes_per_day=cfg.scenes_per_day,
+        scene_mode=cfg.scene_mode,
         control_creatures=control_creatures,
         control_facts=control_facts,
     )

@@ -4,12 +4,17 @@ The child does not need to "reason" to be curious. Every observation gets a
 surprise score (how badly the model predicted that sentence). The strategies:
 
 * surprise          - ask about the most surprising things today.
-* learning_progress - ask first about things never seen before, then about the
-                      things whose surprise has been dropping fastest (what it
-                      is currently getting better at). This is the
-                      "learning progress" idea from intrinsic-motivation research
-                      and avoids getting stuck on pure noise.
+* learning_progress - rank topics by how much their surprise has changed between
+                      two windows of days: dropping fast (it is learning this) or
+                      rising (it is forgetting this) both score high, standing still
+                      scores zero, and a topic never seen before gets a fixed
+                      exploration bonus (`exploration_bonus`) instead of absolute
+                      priority. This is the "learning progress" idea from
+                      intrinsic-motivation research and avoids getting stuck on noise.
 * random            - control condition.
+
+A topic is a hidden rule (its fact id) or, for events without a rule, a (creature, context)
+pair, so there are few topics. Questions are deduplicated by their rendered text.
 """
 
 from __future__ import annotations
@@ -17,16 +22,17 @@ from __future__ import annotations
 import random
 from collections import defaultdict
 from statistics import fmean
-from typing import Iterable, Sequence
+from typing import Iterable, Mapping, Sequence
 
 from devlm.config import CuriosityConfig
 from devlm.memory import Episode
+from devlm.world import CONDITION_BY_KEY, STILL
 
 
 def topic_key(episode: Episode) -> str:
     if episode.fact_id:
         return episode.fact_id
-    return f"event:{episode.meta.get('subject')}:{episode.meta.get('effect')}:{episode.meta.get('context')}"
+    return f"event:{episode.meta.get('subject')}:{episode.meta.get('context')}"
 
 
 def surprise_history(episodes: Iterable[Episode]) -> dict[str, list[tuple[int, float]]]:
@@ -46,6 +52,30 @@ def learning_progress(points: Sequence[tuple[int, float]], day: int, window: int
     return fmean(older) - fmean(recent)
 
 
+def _priority(e: Episode, history: Mapping[str, Sequence[tuple[int, float]]], day: int,
+              cfg: CuriosityConfig) -> float:
+    """Unseen topics: the exploration bonus. Seen topics: how much their surprise moved (either way)."""
+    key = topic_key(e)
+    if key not in history:
+        return cfg.exploration_bonus
+    value = learning_progress(list(history[key]) + [(day, float(e.surprise))], day, cfg.window)
+    return abs(value) if value is not None else 0.0
+
+
+def _first_distinct(ranked: Iterable[Episode], k: int) -> list[Episode]:
+    """The first k episodes whose question text has not been picked yet."""
+    picked, seen = [], set()
+    for e in ranked:
+        question = why_question(e)
+        if question in seen:
+            continue
+        seen.add(question)
+        picked.append(e)
+        if len(picked) == k:
+            break
+    return picked
+
+
 def select_observations(today: Sequence[Episode], past: Iterable[Episode], day: int,
                         cfg: CuriosityConfig, rng: random.Random) -> list[Episode]:
     """Choose up to cfg.questions_per_day of today's observations to ask the teacher about."""
@@ -61,21 +91,17 @@ def select_observations(today: Sequence[Episode], past: Iterable[Episode], day: 
     if k == 0:
         return []
     if cfg.strategy == "random":
-        return rng.sample(pool, k)
+        return _first_distinct(rng.sample(pool, len(pool)), k)
     if cfg.strategy == "surprise":
-        return sorted(pool, key=lambda e: (-e.surprise, e.id))[:k]
+        return _first_distinct(sorted(pool, key=lambda e: (-e.surprise, e.id)), k)
     history = surprise_history(past)
-    unseen = sorted((e for e in pool if topic_key(e) not in history), key=lambda e: (-e.surprise, e.id))
-    seen = [e for e in pool if topic_key(e) in history]
-
-    def progress(e: Episode) -> float:
-        points = history[topic_key(e)] + [(day, float(e.surprise))]
-        value = learning_progress(points, day, cfg.window)
-        return value if value is not None else 0.0
-
-    ranked_seen = sorted(seen, key=lambda e: (-progress(e), -e.surprise, e.id))
-    return (unseen + ranked_seen)[:k]
+    ranked = sorted(pool, key=lambda e: (-_priority(e, history, day, cfg), -e.surprise, e.id))
+    return _first_distinct(ranked, k)
 
 
 def why_question(episode: Episode) -> str:
-    return f"Why did the {episode.meta.get('subject')} {episode.meta.get('effect')}?"
+    subject, effect = episode.meta.get("subject"), episode.meta.get("effect")
+    context = CONDITION_BY_KEY.get(str(episode.meta.get("context")))
+    if effect == STILL.base and context is not None:
+        return f"Why did the {subject} {effect} {context.when}?"      # otherwise every context asks the same thing
+    return f"Why did the {subject} {effect}?"

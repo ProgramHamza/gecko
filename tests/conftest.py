@@ -24,6 +24,9 @@ class FakeLearner:
         self.modules = 0
         self.capacity = capacity
         self.train_calls: list[tuple[int, str]] = []
+        self.train_seeds: list[int] = []
+        self.generate_seeds: list[int | None] = []
+        self.reseeds: list[int] = []
 
     def surprise(self, texts: Sequence[str]) -> list[float]:
         return [5.0 / (1 + self.memory[t]) for t in texts]
@@ -34,13 +37,22 @@ class FakeLearner:
         return [float(sum(n for t, n in self.memory.items() if (stem + c) in t)) - i * 1e-6
                 for i, c in enumerate(choices)]
 
-    def generate(self, prompt: str, max_new_tokens: int | None = None, stop_at_newline: bool = True) -> str:
+    def generate(self, prompt: str, max_new_tokens: int | None = None, stop_at_newline: bool = True,
+                 seed: int | None = None) -> str:
+        self.generate_seeds.append(seed)
         return "I do not know."
+
+    def reseed(self, seed: int) -> None:
+        self.reseeds.append(seed)
+
+    def provenance(self) -> dict:
+        return {"learner": "fake"}
 
     def train(self, texts: Sequence[str], spec: TrainSpec, seed: int = 0) -> TrainResult:
         if spec.mode == "growth_only" and self.modules == 0:
             return TrainResult(0, None, None)
         self.memory.update(texts)
+        self.train_seeds.append(seed)
         self.train_calls.append((len(texts), spec.mode))
         return TrainResult(len(texts), 1.0, 0.5)
 

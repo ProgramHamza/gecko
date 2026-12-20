@@ -20,3 +20,8 @@ def stable_rng(key: str) -> random.Random:
 def derive_seed(*parts: object) -> int:
     """A 31-bit integer seed derived from the parts, e.g. derive_seed(seed, day, "training")."""
     return _digest(":".join(str(p) for p in parts)) % (2 ** 31)
+
+
+def component_rng(seed: int, day: int, component: str) -> random.Random:
+    """The stream for one component on one day (curiosity, lessons, replay, rehearsal, ...)."""
+    return stable_rng(f"{seed}:{day}:{component}")
