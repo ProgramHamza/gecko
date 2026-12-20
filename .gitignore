@@ -9,3 +9,4 @@ runs/
 .env
 bench/results/
 *.stackdump
+experiments/results/
