@@ -14,9 +14,19 @@ class FixedScores:
         return self.scores[: len(choices)]
 
 
+class PromptScores:
+    """Returns different scores for the real prompt and for the neutral prompt."""
+
+    def __init__(self, real, neutral):
+        self.real, self.neutral = real, neutral
+
+    def score_choices(self, prompt, choices):
+        return list(self.neutral if "creature" in prompt else self.real)[: len(choices)]
+
+
 def test_two_probes_per_fact_with_the_right_answer():
     items = fact_probes(WORLD)
-    assert len(items) == 2 * len(WORLD.facts)
+    assert len(items) == 2 * (len(WORLD.facts) + len(WORLD.control_facts))
     for item in items:
         fact = WORLD.fact(item.fact_id)
         assert item.choices[item.answer] == f" {fact.effect.present}."
@@ -27,8 +37,56 @@ def test_two_probes_per_fact_with_the_right_answer():
 def test_qa_and_cloze_prompts():
     qa, cloze = fact_probes(WORLD)[:2]
     fact = WORLD.facts[0]
-    assert qa.prompt == f"Q: {fact.question()}\nA: It"
+    assert qa.prompt == f"Q: {fact.question()}\nA: The {fact.subject}"
     assert cloze.prompt == fact.cloze_prompt()
+
+
+def test_qa_prompt_does_not_collide_with_the_trained_it_just_happens_reply():
+    assert not any(i.prompt.endswith("A: It") for i in fact_probes(WORLD))
+
+
+def test_every_fact_probe_has_the_creatures_other_rules_as_distractors():
+    for item in fact_probes(WORLD):
+        fact = WORLD.fact(item.fact_id)
+        others = {f" {f.effect.present}." for f in WORLD.facts_for(fact.subject) if f.id != fact.id}
+        assert others and others <= set(item.choices), item.id
+
+
+def test_distractors_still_cover_creatures_with_many_rules():
+    world = build_world(WorldConfig(seed=3, rules_per_creature=4))
+    for item in fact_probes(world):
+        fact = world.fact(item.fact_id)
+        others = {f" {f.effect.present}." for f in world.facts_for(fact.subject) if f.id != fact.id}
+        assert others <= set(item.choices) and len(set(item.choices)) == len(item.choices)
+
+
+def test_control_facts_are_probed_on_the_same_terms():
+    ids = {i.fact_id for i in fact_probes(WORLD)}
+    assert {f.id for f in WORLD.control_facts} <= ids and {f.id for f in WORLD.facts} <= ids
+
+
+def test_neutral_prompts_remove_the_creature_and_the_condition():
+    for item in fact_probes(WORLD):
+        fact = WORLD.fact(item.fact_id)
+        assert item.neutral_prompt
+        assert fact.subject not in item.neutral_prompt
+        assert fact.condition.when not in item.neutral_prompt
+
+
+def test_scores_are_calibrated_against_the_neutral_prompt():
+    item = ProbeItem("x", "fact", "p", (" a.", " b.", " c."), answer=0, fact_id="f", neutral_prompt="creature")
+    # raw prefers the wrong, very probable choice; calibration removes that prior
+    result = score_item(PromptScores(real=[-2.0, -1.0, -3.0], neutral=[-4.0, -1.0, -3.0]), item)
+    assert result.correct and result.chosen == 0 and abs(result.margin - 2.0) < 1e-9
+    assert result.raw_correct is False and abs(result.raw_margin + 1.0) < 1e-9
+    record = result.to_record(4)
+    assert record["raw_correct"] is False and record["raw_margin"] == -1.0 and record["chance"] == 1 / 3
+
+
+def test_items_without_a_neutral_prompt_keep_raw_scores():
+    item = ProbeItem("x", "milestone:m", "p", (" a.", " b."), answer=1)
+    result = score_item(FixedScores([0.1, 0.9]), item)
+    assert result.correct and result.raw_correct is True
 
 
 def test_milestones_cover_every_template():

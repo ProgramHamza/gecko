@@ -16,6 +16,7 @@ TEACHER_BACKENDS = ("scripted", "ollama", "anthropic")
 GROWTH_ORDERS = ("top_down", "bottom_up")
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 MAX_RULES_PER_CREATURE = 4
+MIN_CONTROL_FACTS = 6
 RUN_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -65,7 +66,8 @@ class WorldConfig:
     arrival_days: tuple[int, ...] = (8, 16, 24)
     rules_per_creature: int = 2
     observations_per_day: int = 10
-    scenes_per_day: int = 3          # everyday mini-stories; 0 = control run without them
+    scenes_per_day: int = 3          # everyday mini-stories per day
+    control_facts: int = 6           # rules of never-introduced creatures, probed every day (0 = off)
     noise_ratio: float = 0.2
 
 
@@ -214,6 +216,8 @@ def validate(cfg: Config) -> Config:
          f"world.rules_per_creature must be between 1 and {MAX_RULES_PER_CREATURE}"),
         (cfg.world.observations_per_day >= 1, "world.observations_per_day must be >= 1"),
         (cfg.world.scenes_per_day >= 0, "world.scenes_per_day must be >= 0"),
+        (cfg.world.control_facts == 0 or cfg.world.control_facts >= MIN_CONTROL_FACTS,
+         f"world.control_facts must be 0 (off) or at least {MIN_CONTROL_FACTS}"),
         (0.0 <= cfg.world.noise_ratio < 1.0, "world.noise_ratio must be in [0, 1)"),
         (all(d >= 2 for d in cfg.world.arrival_days), "world.arrival_days must all be >= 2"),
         (cfg.curiosity.questions_per_day >= 0, "curiosity.questions_per_day must be >= 0"),

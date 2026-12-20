@@ -122,3 +122,51 @@ def test_old_world_files_without_scenes_still_load():
     data = make().to_dict()
     del data["scenes_per_day"]
     assert World.from_dict(data).scenes_per_day == 0
+
+
+# ---- permanent control creatures (never introduced) ----------------------------------
+
+def test_control_creatures_exist_from_day_zero_and_are_never_introduced():
+    world = make(seed=4)
+    assert len(world.control_facts) >= 6
+    real_names = set(world.names())
+    control_names = {c.name for c in world.control_creatures}
+    assert control_names and not control_names & real_names
+    for day in range(0, 40):
+        assert not {f.id for f in world.control_facts} & {f.id for f in world.introduced_facts(day)}
+        assert all(ev.subject not in control_names for ev in world.day_events(day).events)
+        assert not control_names & {c.name for c in world.present(day)}
+
+
+def test_control_effects_and_conditions_are_balanced_against_the_real_facts():
+    from collections import Counter
+    world = make(seed=4)
+    real_effects = Counter(f.effect_base for f in world.facts)
+    control_effects = Counter(f.effect_base for f in world.control_facts)
+    assert all(control_effects[e] <= real_effects[e] for e in control_effects)
+    real_conditions = Counter(f.condition_key for f in world.facts)
+    assert all(real_conditions[c] > 0 for c in {f.condition_key for f in world.control_facts})
+    for creature in world.control_creatures:
+        effects = [f.effect_base for f in world.control_facts if f.subject == creature.name]
+        assert len(effects) == len(set(effects)) == 2
+
+
+def test_controls_do_not_change_the_real_world():
+    with_controls, without = make(seed=4, control_facts=6), make(seed=4, control_facts=0)
+    assert with_controls.creatures == without.creatures and with_controls.facts == without.facts
+    assert without.control_facts == ()
+    for day in range(1, 6):
+        assert with_controls.day_events(day) == without.day_events(day)
+
+
+def test_world_lookup_finds_control_facts_and_round_trips():
+    world = make(seed=4)
+    control = world.control_facts[0]
+    assert world.fact(control.id) == control and world.facts_for(control.subject)
+    assert World.from_dict(world.to_dict()) == world
+
+
+def test_old_world_files_without_controls_still_load():
+    data = make().to_dict()
+    del data["control_creatures"], data["control_facts"]
+    assert World.from_dict(data).control_facts == ()

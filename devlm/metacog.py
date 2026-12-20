@@ -9,7 +9,12 @@ then asked about its own past, in two ways:
                   (Being taught is not the same as knowing, so this can be wrong too.)
 
 It is also asked "when did I learn X?", which it can only answer from
-autobiographical memories consolidated during sleep.
+autobiographical memories consolidated during sleep. That test string is never
+trained on: the child only ever sees the narrative note "On day N, I learned that ...".
+
+Reading the numbers: balanced accuracy is None on days when only one class exists
+(nothing known, or everything known), and every day logs the confusion counts and the
+share of "Yes" answers, because "always No" and "always Yes" both score 0.5 otherwise.
 """
 
 from __future__ import annotations
@@ -75,6 +80,12 @@ class LagJudgement:
     log_answer: bool
 
 
+@dataclass(frozen=True)
+class WhenOutcome:
+    correct: bool
+    n_choices: int
+
+
 def day_choices(true_day: int, today: int, key: str) -> tuple[tuple[str, ...], int]:
     rng = stable_rng(f"{key}:{today}")
     pool = [d for d in range(1, today + 1) if d != true_day]
@@ -97,8 +108,8 @@ def judge_lags(learner: Learner, world: World, table: KnowledgeTable, episodes: 
     return judgements
 
 
-def judge_when_learned(learner: Learner, world: World, table: KnowledgeTable, day: int) -> list[bool]:
-    """For each known fact with a learned day, did the model pick the right day?"""
+def judge_when_learned(learner: Learner, world: World, table: KnowledgeTable, day: int) -> list[WhenOutcome]:
+    """For each known fact with a learned day, did the model pick the right day? Chance is 1 / n_choices."""
     outcomes = []
     for fact in world.introduced_facts(day):
         learned = first_known_day(table, fact.id, after=fact.introduced_day)
@@ -106,36 +117,71 @@ def judge_when_learned(learner: Learner, world: World, table: KnowledgeTable, da
             continue
         choices, answer = day_choices(learned, day, fact.id)
         scores = learner.score_choices(when_question(fact), choices)
-        outcomes.append(max(range(len(scores)), key=lambda i: scores[i]) == answer)
+        picked = max(range(len(scores)), key=lambda i: scores[i])
+        outcomes.append(WhenOutcome(picked == answer, len(choices)))
     return outcomes
 
 
+def confusion(pairs: Iterable[tuple[bool, bool]]) -> dict:
+    """pairs = (prediction, truth). Counts plus the share of 'Yes' answers (None if there were no questions)."""
+    counts = {"tp": 0, "fp": 0, "tn": 0, "fn": 0}
+    for predicted, truth in pairs:
+        counts[("t" if predicted == truth else "f") + ("p" if predicted else "n")] += 1
+    n = sum(counts.values())
+    return {**counts, "n": n, "yes_share": round((counts["tp"] + counts["fp"]) / n, 4) if n else None}
+
+
 def balanced_accuracy(pairs: Iterable[tuple[bool, bool]]) -> float | None:
-    """Mean of per-class recall, so 'always say no' does not look clever. pairs = (prediction, truth)."""
-    pairs = list(pairs)
-    positives = [p for p, t in pairs if t]
-    negatives = [p for p, t in pairs if not t]
-    recalls = []
-    if positives:
-        recalls.append(sum(positives) / len(positives))
-    if negatives:
-        recalls.append(sum(1 for p in negatives if not p) / len(negatives))
-    return sum(recalls) / len(recalls) if recalls else None
+    """Mean of per-class recall. None unless both classes occur: with one class only, 'always No' would
+    score 1.0 on an all-negative day and 'always Yes' on an all-positive one. pairs = (prediction, truth)."""
+    c = confusion(pairs)
+    positives, negatives = c["tp"] + c["fn"], c["tn"] + c["fp"]
+    if not positives or not negatives:
+        return None
+    return (c["tp"] / positives + c["tn"] / negatives) / 2
+
+
+def _rounded(value: float | None) -> float | None:
+    return None if value is None else round(value, 4)
+
+
+def _when_summary(outcomes: Sequence[WhenOutcome]) -> dict:
+    """Questions with different numbers of candidate days have different chance levels: never averaged together."""
+    full = [o for o in outcomes if o.n_choices == DAY_CHOICES]
+    small: dict[str, dict] = {}
+    for n in sorted({o.n_choices for o in outcomes if o.n_choices != DAY_CHOICES}):
+        group = [o for o in outcomes if o.n_choices == n]
+        small[str(n)] = {"n": len(group), "accuracy": round(sum(o.correct for o in group) / len(group), 4),
+                         "chance": round(1 / n, 4)}
+    return {
+        "n_when_questions": len(full),
+        "when_accuracy": round(sum(o.correct for o in full) / len(full), 4) if full else None,
+        "when_chance": round(1 / DAY_CHOICES, 4),
+        "when_small": small,
+    }
 
 
 def evaluate(learner: Learner, world: World, table: KnowledgeTable, episodes: Sequence[Episode],
              day: int, lags: Sequence[int]) -> dict:
     lag_results = judge_lags(learner, world, table, episodes, day, lags)
-    when_results = judge_when_learned(learner, world, table, day)
+    weights = [(j.weights_answer, j.truth) for j in lag_results]
+    log = [(j.log_answer, j.truth) for j in lag_results]
+    by_lag = {lag: [j for j in lag_results if j.lag == lag] for lag in lags}
     return {
         "day": day,
         "n_lag_questions": len(lag_results),
-        "weights_balanced_accuracy": balanced_accuracy((j.weights_answer, j.truth) for j in lag_results),
-        "log_balanced_accuracy": balanced_accuracy((j.log_answer, j.truth) for j in lag_results),
-        "n_when_questions": len(when_results),
-        "when_accuracy": (sum(when_results) / len(when_results)) if when_results else None,
-        "per_lag": {
-            str(lag): balanced_accuracy((j.weights_answer, j.truth) for j in lag_results if j.lag == lag)
-            for lag in lags
-        },
+        "weights_balanced_accuracy": _rounded(balanced_accuracy(weights)),
+        "log_balanced_accuracy": _rounded(balanced_accuracy(log)),
+        "chance_balanced_accuracy": 0.5,
+        "weights_confusion": confusion(weights),
+        "log_confusion": confusion(log),
+        "weights_yes_share": confusion(weights)["yes_share"],
+        "log_yes_share": confusion(log)["yes_share"],
+        **_when_summary(judge_when_learned(learner, world, table, day)),
+        "per_lag": {str(lag): _rounded(balanced_accuracy((j.weights_answer, j.truth) for j in js))
+                    for lag, js in by_lag.items()},
+        "per_lag_detail": {
+            str(lag): {"weights": confusion((j.weights_answer, j.truth) for j in js),
+                       "log": confusion((j.log_answer, j.truth) for j in js)}
+            for lag, js in by_lag.items()},
     }

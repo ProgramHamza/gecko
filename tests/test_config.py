@@ -80,3 +80,13 @@ def test_scenes_per_day_must_not_be_negative(tmp_path):
     data["world"]["scenes_per_day"] = -1
     with pytest.raises(ConfigError):
         config_from_dict(data)
+
+
+@pytest.mark.parametrize("count", [1, 5])
+def test_control_facts_need_at_least_six_or_none(count):
+    with pytest.raises(ConfigError, match="control_facts"):
+        config_from_dict({"world": {"control_facts": count}})
+
+
+def test_control_facts_zero_disables_controls():
+    assert config_from_dict({"world": {"control_facts": 0}}).world.control_facts == 0

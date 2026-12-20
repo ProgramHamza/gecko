@@ -4,14 +4,14 @@ that cannot follow instructions can be tested. Run on every day's weights.
 
 from __future__ import annotations
 
-import hashlib
-import random
+import math
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Iterable, Mapping, Sequence
 
 from devlm.protocols import Learner
-from devlm.world import EFFECTS, World
+from devlm.rngs import stable_rng  # noqa: F401  (also importable from here)
+from devlm.world import EFFECTS, Fact, World
 
 DISTRACTORS = 3
 
@@ -85,6 +85,11 @@ class ProbeItem:
     choices: tuple[str, ...]
     answer: int
     fact_id: str | None = None
+    neutral_prompt: str | None = None     # same continuation scored without creature and condition
+
+    @property
+    def chance(self) -> float:
+        return 1.0 / len(self.choices)
 
 
 @dataclass(frozen=True)
@@ -92,32 +97,49 @@ class ProbeResult:
     item_id: str
     category: str
     fact_id: str | None
-    correct: bool
+    correct: bool                          # calibrated score (the one every metric uses)
     margin: float
     chosen: int
+    raw_correct: bool | None = None        # uncalibrated mean log-probability, kept as a secondary field
+    raw_margin: float | None = None
+    chance: float | None = None
 
     def to_record(self, day: int) -> dict:
-        return {"day": day, "item_id": self.item_id, "category": self.category, "fact_id": self.fact_id,
-                "correct": self.correct, "margin": round(self.margin, 4), "chosen": self.chosen}
+        record = {"day": day, "item_id": self.item_id, "category": self.category, "fact_id": self.fact_id,
+                  "correct": self.correct, "margin": round(self.margin, 4), "chosen": self.chosen}
+        if self.raw_correct is not None:
+            record.update(raw_correct=self.raw_correct, raw_margin=round(self.raw_margin or 0.0, 4))
+        if self.chance is not None:
+            record["chance"] = self.chance
+        return record
 
 
-def stable_rng(key: str) -> random.Random:
-    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    return random.Random(int(digest[:16], 16))
+NEUTRAL_CLOZE = "Sometimes, the creature"
+NEUTRAL_QA = "Q: What does the creature do?\nA: The creature"
+
+
+def _fact_options(world: World, fact: Fact):
+    """The right effect, the creature's own other rules (so a condition-blind answer fails), then random fillers."""
+    rng = stable_rng(fact.id)
+    own = [f.effect for f in world.facts_for(fact.subject) if f.id != fact.id]
+    taken = {e.base for e in own} | {fact.effect_base}
+    fillers = rng.sample([e for e in EFFECTS if e.base not in taken], max(0, DISTRACTORS - len(own)))
+    options = [fact.effect, *own, *fillers]
+    rng.shuffle(options)
+    return options
 
 
 def fact_probes(world: World) -> tuple[ProbeItem, ...]:
-    """Two phrasings per fact; a fact counts as known only if both are answered correctly."""
+    """Two phrasings per fact (real and control creatures); a fact counts as known only if both are right."""
     items = []
-    for fact in world.facts:
-        rng = stable_rng(fact.id)
-        others = [e for e in EFFECTS if e.base != fact.effect_base]
-        options = [fact.effect] + rng.sample(others, DISTRACTORS)
-        rng.shuffle(options)
+    for fact in world.all_facts:
+        options = _fact_options(world, fact)
         choices = tuple(f" {e.present}." for e in options)
         answer = options.index(fact.effect)
-        items.append(ProbeItem(f"{fact.id}/qa", "fact", f"Q: {fact.question()}\nA: It", choices, answer, fact.id))
-        items.append(ProbeItem(f"{fact.id}/cloze", "fact", fact.cloze_prompt(), choices, answer, fact.id))
+        items.append(ProbeItem(f"{fact.id}/qa", "fact", f"Q: {fact.question()}\nA: The {fact.subject}", choices,
+                               answer, fact.id, NEUTRAL_QA))
+        items.append(ProbeItem(f"{fact.id}/cloze", "fact", fact.cloze_prompt(), choices, answer, fact.id,
+                               NEUTRAL_CLOZE))
     return tuple(items)
 
 
@@ -134,12 +156,28 @@ def milestone_probes(world: World, variants: int) -> tuple[ProbeItem, ...]:
     return tuple(items)
 
 
-def score_item(learner: Learner, item: ProbeItem) -> ProbeResult:
-    scores = learner.score_choices(item.prompt, item.choices)
+def _calibrate(raw: float, neutral: float) -> float:
+    return raw - neutral if math.isfinite(raw) and math.isfinite(neutral) else float("-inf")
+
+
+def _decide(scores: Sequence[float], answer: int) -> tuple[int, float]:
     chosen = max(range(len(scores)), key=lambda i: scores[i])
-    rival = max(s for i, s in enumerate(scores) if i != item.answer)
-    return ProbeResult(item.id, item.category, item.fact_id, chosen == item.answer,
-                       scores[item.answer] - rival, chosen)
+    rival = max(s for i, s in enumerate(scores) if i != answer)
+    return chosen, scores[answer] - rival
+
+
+def score_item(learner: Learner, item: ProbeItem) -> ProbeResult:
+    """Fact probes are scored as log P(choice | prompt) - log P(choice | neutral prompt), both length-normalised,
+    so a continuation that is simply likely (short, common words) gets no credit. The raw score is kept too."""
+    raw = learner.score_choices(item.prompt, item.choices)
+    raw_chosen, raw_margin = _decide(raw, item.answer)
+    if item.neutral_prompt is None:
+        return ProbeResult(item.id, item.category, item.fact_id, raw_chosen == item.answer, raw_margin,
+                           raw_chosen, raw_chosen == item.answer, raw_margin, item.chance)
+    base = learner.score_choices(item.neutral_prompt, item.choices)
+    chosen, margin = _decide([_calibrate(r, b) for r, b in zip(raw, base)], item.answer)
+    return ProbeResult(item.id, item.category, item.fact_id, chosen == item.answer, margin, chosen,
+                       raw_chosen == item.answer, raw_margin, item.chance)
 
 
 def run_probes(learner: Learner, items: Sequence[ProbeItem]) -> list[ProbeResult]:

@@ -12,9 +12,8 @@ def test_training_text_formats():
     teacher = f.make("teacher", "When it is rainy, the zib hums.", "scripted", "zib-rainy",
                      meta={"question": "Why did the zib hum?"})
     assert training_texts(teacher) == ["Q: Why did the zib hum?\nA: When it is rainy, the zib hums."]
-    autobio = f.make("autobio", "On day 1, I learned that x.", "self", "zib-rainy",
-                     meta={"when_question": "Q: When did I learn that x?\nA: On day", "day_learned": 1})
-    assert training_texts(autobio)[1] == "Q: When did I learn that x?\nA: On day 1."
+    autobio = f.make("autobio", "On day 1, I learned that x.", "self", "zib-rainy", meta={"day_learned": 1})
+    assert training_texts(autobio) == ["On day 1, I learned that x."]     # the test question is never trained
     assert training_texts(f.make("attempt", "dunno", "child")) == []
 
 

@@ -3,6 +3,7 @@ import dataclasses
 import pytest
 
 from devlm.config import SnapshotConfig
+from devlm import metacog
 from devlm.memory import MemoryStore
 from devlm.report import build_report, learning_speed, write_report
 from devlm.run_files import append_jsonl, read_json, read_jsonl, run_paths
@@ -98,3 +99,70 @@ def test_run_requires_teacher(small_config):
     initialise_run(small_config, paths, FakeLearner())
     with pytest.raises(RuntimeError, match="teacher"):
         Simulation.open(small_config, paths, FakeLearner(), None).run(1)
+
+
+# ---- metric validity ---------------------------------------------------------------
+
+def test_one_autobiography_per_fact_written_on_its_first_known_day(small_config):
+    paths, sim = start(small_config)
+    sim.run(8)
+    autobio = [e for e in MemoryStore(paths.memory).episodes if e.kind == "autobio"]
+    fact_ids = [e.fact_id for e in autobio]
+    assert fact_ids and len(fact_ids) == len(set(fact_ids))
+    table = metacog.knowledge_table(read_jsonl(paths.probes))
+    for e in autobio:
+        fact = sim.world.fact(e.fact_id)
+        assert metacog.first_known_day(table, e.fact_id, after=fact.introduced_day) == e.day
+        assert "when_question" not in e.meta
+
+
+def test_oscillating_fact_gets_no_second_autobiography(small_config):
+    paths, sim = start(small_config)
+    fact = sim.world.facts[0]
+    factory = metacog_factory(5)
+    first = {fact.id: {1: False, 2: True, 3: False, 4: False, 5: True}}
+    written = sim._autobiography(5, first, factory)
+    assert written == []                                   # first known day was 2, not 5
+    table = {fact.id: {1: False, 2: True}}
+    again = sim._autobiography(2, table, metacog_factory(2))
+    assert [e.fact_id for e in again] == [fact.id]
+
+
+def metacog_factory(day):
+    from devlm.memory import EpisodeFactory
+    return EpisodeFactory(day)
+
+
+def test_control_accuracy_is_computed_on_the_control_creatures_only(small_config):
+    paths, sim = start(small_config)
+    sim.run(3)
+    control_ids = {f.id for f in sim.world.control_facts}
+    assert len(control_ids) >= 6
+    probes = read_jsonl(paths.probes)
+    for m in read_jsonl(paths.metrics):
+        mine = [r["correct"] for r in probes if r["day"] == m["day"] and r["fact_id"] in control_ids]
+        assert m["control_accuracy"] == pytest.approx(sum(mine) / len(mine), abs=1e-4)
+        assert m["controls_total"] == len(control_ids) and "control_chance" in m
+    assert read_jsonl(paths.metrics)[-1]["control_chance"] == pytest.approx(0.25)
+
+
+def test_metrics_report_cloze_and_qa_separately_next_to_both_correct(small_config):
+    paths, sim = start(small_config)
+    sim.run(6)
+    last = read_jsonl(paths.metrics)[-1]
+    for key in ("fact_accuracy", "fact_accuracy_cloze", "fact_accuracy_qa", "facts_known_cloze",
+                "facts_known_qa", "prearrival_accuracy"):
+        assert key in last
+    assert last["facts_known"] <= min(last["facts_known_cloze"], last["facts_known_qa"])
+    probes = [r for r in read_jsonl(paths.probes) if r["day"] == 6 and r["category"] == "fact"]
+    assert all("raw_correct" in r and "raw_margin" in r and "chance" in r for r in probes)
+
+
+def test_forgotten_never_lists_controls_or_unintroduced_facts(small_config):
+    paths, sim = start(small_config)
+    control = sim.world.control_facts[0]
+    later = [f for f in sim.world.facts if f.introduced_day > 1][0]
+    introduced = [f for f in sim.world.facts if f.introduced_day == 1][0]
+    table = {control.id: {0: True, 1: False}, later.id: {0: True, 1: False}, introduced.id: {0: True, 1: False}}
+    metrics = sim._metrics(1, [], table, None, None, [])
+    assert metrics["forgotten"] == [introduced.id]

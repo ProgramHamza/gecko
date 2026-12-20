@@ -7,14 +7,17 @@ number: replaying a day always produces the same events.
 
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass
 from typing import Any, Mapping
 
 from devlm.config import WorldConfig
+from devlm.rngs import stable_rng
 from devlm.scenes import SCENE_KINDS, make_scene
 
 SCENE_STREAM = 5_000_011      # offset that keeps scene randomness apart from the observations
+NEVER_INTRODUCED = 10 ** 9    # "arrival day" of the permanent control creatures
 
 
 @dataclass(frozen=True)
@@ -138,18 +141,25 @@ class World:
     observations_per_day: int
     noise_ratio: float
     scenes_per_day: int = 0
+    control_creatures: tuple[Creature, ...] = ()
+    control_facts: tuple[Fact, ...] = ()
+
+    @property
+    def all_facts(self) -> tuple[Fact, ...]:
+        """Real facts followed by the facts of the never-introduced control creatures."""
+        return self.facts + self.control_facts
 
     def present(self, day: int) -> tuple[Creature, ...]:
         return tuple(c for c in self.creatures if c.introduced_day <= day)
 
     def facts_for(self, subject: str) -> tuple[Fact, ...]:
-        return tuple(f for f in self.facts if f.subject == subject)
+        return tuple(f for f in self.all_facts if f.subject == subject)
 
     def introduced_facts(self, day: int) -> tuple[Fact, ...]:
         return tuple(f for f in self.facts if f.introduced_day <= day)
 
     def fact(self, fact_id: str) -> Fact:
-        for f in self.facts:
+        for f in self.all_facts:
             if f.id == fact_id:
                 return f
         raise KeyError(f"Unknown fact id: {fact_id}")
@@ -204,6 +214,8 @@ class World:
             "scenes_per_day": self.scenes_per_day,
             "creatures": [vars(c) for c in self.creatures],
             "facts": [vars(f) for f in self.facts],
+            "control_creatures": [vars(c) for c in self.control_creatures],
+            "control_facts": [vars(f) for f in self.control_facts],
         }
 
     @staticmethod
@@ -216,6 +228,8 @@ class World:
                 observations_per_day=int(data["observations_per_day"]),
                 noise_ratio=float(data["noise_ratio"]),
                 scenes_per_day=int(data.get("scenes_per_day", 0)),
+                control_creatures=tuple(Creature(**c) for c in data.get("control_creatures", [])),
+                control_facts=tuple(Fact(**f) for f in data.get("control_facts", [])),
             )
         except (KeyError, TypeError) as exc:
             raise ValueError(f"world.json is malformed: {exc}") from exc
@@ -279,6 +293,7 @@ def build_world(cfg: WorldConfig) -> World:
                  effect_base=e.base, introduced_day=day)
             for c, e in zip(conditions, effects)
         )
+    control_creatures, control_facts = _build_controls(cfg, facts, taken)
     return World(
         seed=cfg.seed,
         creatures=tuple(creatures),
@@ -286,4 +301,54 @@ def build_world(cfg: WorldConfig) -> World:
         observations_per_day=cfg.observations_per_day,
         noise_ratio=cfg.noise_ratio,
         scenes_per_day=cfg.scenes_per_day,
+        control_creatures=control_creatures,
+        control_facts=control_facts,
     )
+
+
+def _balanced_draw(pool: list[str], total: int, rng: random.Random) -> list[str]:
+    """`total` items whose frequencies follow `pool` (no item more often than in the pool while it lasts)."""
+    shuffled = list(pool)
+    rng.shuffle(shuffled)
+    return [shuffled[i % len(shuffled)] for i in range(total)]
+
+
+def _distinct_groups(items: list[str], size: int, universe: tuple[str, ...]) -> list[list[str]]:
+    """Split into groups of `size` with no repeats inside a group (swap, or take from `universe`, to repair)."""
+    items = list(items)
+    groups = []
+    for start in range(0, len(items), size):
+        group = items[start:start + size]
+        for i, value in enumerate(group):
+            if value in group[:i]:
+                swap = next((j for j in range(start + size, len(items)) if items[j] not in group), None)
+                if swap is not None:
+                    items[swap], group[i] = group[i], items[swap]
+                else:
+                    group[i] = next(u for u in universe if u not in group)
+        groups.append(group)
+    return groups
+
+
+def _build_controls(cfg: WorldConfig, facts: list[Fact], taken: set[str]) -> tuple[tuple[Creature, ...],
+                                                                                    tuple[Fact, ...]]:
+    """Permanent never-introduced creatures. Their effects and conditions are drawn from the real facts'
+    own frequencies, so any shared 'this effect is common' prior helps real and control facts alike."""
+    if cfg.control_facts <= 0 or not facts:
+        return (), ()
+    rng = stable_rng(f"controls:{cfg.seed}")
+    rules = cfg.rules_per_creature
+    count = math.ceil(cfg.control_facts / rules)
+    effects = _distinct_groups(_balanced_draw([f.effect_base for f in facts], count * rules, rng), rules,
+                               tuple(e.base for e in EFFECTS))
+    conditions = _distinct_groups(_balanced_draw([f.condition_key for f in facts], count * rules, rng), rules,
+                                  tuple(c.key for c in CONDITIONS))
+    creatures, control_facts = [], []
+    for effect_group, condition_group in zip(effects, conditions):
+        name = _invent_name(rng, taken)
+        taken.add(name)
+        creatures.append(Creature(name=name, introduced_day=NEVER_INTRODUCED))
+        control_facts.extend(
+            Fact(id=f"{name}-{c}", subject=name, condition_key=c, effect_base=e, introduced_day=NEVER_INTRODUCED)
+            for c, e in zip(condition_group, effect_group))
+    return tuple(creatures), tuple(control_facts)

@@ -29,6 +29,16 @@ class RunExistsError(RuntimeError):
     pass
 
 
+def _mean(values) -> float | None:
+    values = [float(v) for v in values]
+    return round(fmean(values), 4) if values else None
+
+
+def _known_by(results, suffix: str, introduced: set[str]) -> int:
+    """Facts whose probe of one phrasing (`/cloze` or `/qa`) was answered correctly."""
+    return len({r.fact_id for r in results if r.item_id.endswith(suffix) and r.correct and r.fact_id in introduced})
+
+
 def make_rehearsal(learner: Learner, count: int, max_new_tokens: int) -> list[str]:
     """Stories written by the untouched day-0 model, replayed later so it keeps its language."""
     stories = []
@@ -174,30 +184,41 @@ class Simulation:
         return metrics
 
     def _autobiography(self, day: int, table: metacog.KnowledgeTable, factory: EpisodeFactory) -> list[Episode]:
+        """One note per fact, written on the first day it was known after its creature arrived."""
+        written = {e.fact_id for e in self.memory.episodes if e.kind == "autobio"}
         episodes = []
-        for fact_id in metacog.newly_known(table, day):
-            fact = self.world.fact(fact_id)
-            if fact.introduced_day > day:
+        for fact in self.world.introduced_facts(day):
+            if fact.id in written or metacog.first_known_day(table, fact.id, after=fact.introduced_day) != day:
                 continue
-            episodes.append(factory.make(
-                "autobio", metacog.autobiographical_text(fact, day), "self", fact_id,
-                meta={"when_question": metacog.when_question(fact), "day_learned": day}))
+            episodes.append(factory.make("autobio", metacog.autobiographical_text(fact, day), "self", fact.id,
+                                         meta={"day_learned": day}))
         return episodes
 
     def _metrics(self, day: int, results, table: metacog.KnowledgeTable, sleep_record: dict | None,
                  self_knowledge: dict | None, new: Sequence[Episode]) -> dict:
         introduced = {f.id for f in self.world.introduced_facts(day)}
+        control_ids = {f.id for f in self.world.control_facts}
         known = known_facts(results)
         fact_results = [r for r in results if r.category == "fact"]
-        seen = [r.correct for r in fact_results if r.fact_id in introduced]
-        unseen = [r.correct for r in fact_results if r.fact_id not in introduced]
+        seen = [r for r in fact_results if r.fact_id in introduced]
+        controls = [r for r in fact_results if r.fact_id in control_ids]
+        prearrival = [r for r in fact_results if r.fact_id not in introduced and r.fact_id not in control_ids]
         surprises = [e.surprise for e in new if e.kind == "observation" and e.surprise is not None]
+        sk = self_knowledge or {}
         return {
             "day": day,
             "facts_introduced": len(introduced),
             "facts_known": sum(1 for f in introduced if known.get(f)),
-            "fact_accuracy": round(fmean(seen), 4) if seen else None,
-            "control_accuracy": round(fmean(unseen), 4) if unseen else None,
+            "facts_known_cloze": _known_by(seen, "/cloze", introduced),
+            "facts_known_qa": _known_by(seen, "/qa", introduced),
+            "fact_accuracy": _mean(r.correct for r in seen),
+            "fact_accuracy_cloze": _mean(r.correct for r in seen if r.item_id.endswith("/cloze")),
+            "fact_accuracy_qa": _mean(r.correct for r in seen if r.item_id.endswith("/qa")),
+            "control_accuracy": _mean(r.correct for r in controls),
+            "control_chance": _mean(self._chance(r.item_id) for r in controls),
+            "controls_known": sum(1 for f in control_ids if known.get(f)),
+            "controls_total": len(control_ids),
+            "prearrival_accuracy": _mean(r.correct for r in prearrival),
             "milestones": milestone_scores(results),
             "mean_surprise": round(fmean(surprises), 4) if surprises else None,
             "sleep_loss_before": sleep_record.get("loss_before") if sleep_record else None,
@@ -206,11 +227,17 @@ class Simulation:
             "modules_active": self.learner.active_modules(),
             "teacher_fallbacks": sum(1 for e in new if e.source == "fallback"),
             "newly_known": [f for f in metacog.newly_known(table, day) if f in introduced] if day > 0 else [],
-            "forgotten": metacog.newly_forgotten(table, day) if day > 0 else [],
-            "metacog_weights": self_knowledge.get("weights_balanced_accuracy") if self_knowledge else None,
-            "metacog_log": self_knowledge.get("log_balanced_accuracy") if self_knowledge else None,
-            "when_accuracy": self_knowledge.get("when_accuracy") if self_knowledge else None,
+            "forgotten": [f for f in metacog.newly_forgotten(table, day) if f in introduced] if day > 0 else [],
+            "metacog_weights": sk.get("weights_balanced_accuracy"),
+            "metacog_log": sk.get("log_balanced_accuracy"),
+            "metacog_weights_yes_share": sk.get("weights_yes_share"),
+            "metacog_log_yes_share": sk.get("log_yes_share"),
+            "when_accuracy": sk.get("when_accuracy"),
+            "when_chance": sk.get("when_chance"),
         }
+
+    def _chance(self, item_id: str) -> float:
+        return next(i.chance for i in self.probe_items if i.id == item_id)
 
     def _prune_snapshots(self, today: int) -> None:
         every = self.cfg.snapshots.keep_every

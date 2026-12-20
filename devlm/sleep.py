@@ -42,10 +42,7 @@ def training_texts(e: Episode) -> list[str]:
     if e.kind == "teacher":
         question = e.meta.get("question")
         return [f"Q: {question}\nA: {e.text}"] if question else [e.text]
-    if e.kind == "autobio":
-        when = e.meta.get("when_question")
-        return [e.text] + ([f"{when} {e.meta.get('day_learned')}."] if when else [])
-    if e.kind in ("lesson", "introduction", "observation", "scene"):
+    if e.kind in ("autobio", "lesson", "introduction", "observation", "scene"):    # autobio: narrative note only
         return [e.text]
     return []
 

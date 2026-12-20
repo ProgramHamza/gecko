@@ -145,7 +145,7 @@ def build_report(paths: RunPaths) -> str:
         _stats(metrics),
         "<h2>Learning curve</h2><div class='card'>" + line_chart({
             "accuracy on introduced facts": _series_points(metrics, "fact_accuracy"),
-            "control: facts not met yet (chance level)": _series_points(metrics, "control_accuracy"),
+            "control: creatures that never arrive (chance level)": _series_points(metrics, "control_accuracy"),
         }) + "</div>",
         "<h2>Knowledge map</h2><p class='muted'>Green = known that day (both probes right), "
         "grey = not known, blank = creature had not arrived yet.</p>"
