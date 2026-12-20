@@ -62,6 +62,7 @@ class SleepConfig:
     rehearsal_ratio: float = 0.3
     rehearsal_pool: int = 200
     surprise_quantile: float = 0.5
+    holdout_fraction: float = 0.2     # share of new memories kept out of the night's training; decides growth
     autobiographical: bool = True
     grad_clip: float = 1.0
 
@@ -230,6 +231,7 @@ def validate(cfg: Config) -> Config:
         (0.0 <= cfg.sleep.replay_ratio <= 4.0, "sleep.replay_ratio must be between 0 and 4"),
         (0.0 <= cfg.sleep.rehearsal_ratio <= 4.0, "sleep.rehearsal_ratio must be between 0 and 4"),
         (0.0 <= cfg.sleep.surprise_quantile <= 1.0, "sleep.surprise_quantile must be between 0 and 1"),
+        (0.0 <= cfg.sleep.holdout_fraction <= 0.5, "sleep.holdout_fraction must be between 0 and 0.5"),
         (cfg.world.starting_creatures >= 1, "world.starting_creatures must be >= 1"),
         (1 <= cfg.world.rules_per_creature <= MAX_RULES_PER_CREATURE,
          f"world.rules_per_creature must be between 1 and {MAX_RULES_PER_CREATURE}"),

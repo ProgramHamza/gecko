@@ -248,3 +248,38 @@ def test_context_longer_than_the_model_is_refused():
     tokenizer = byte_tokenizer()
     with pytest.raises(ValueError, match="positions"):
         TinyChild(tiny_model(len(tokenizer)), tokenizer, ChildConfig(max_length=200), None, torch.device("cpu"))
+
+
+def test_a_real_child_inside_a_simulation_grows_on_held_out_loss(tmp_path):
+    import dataclasses
+    from devlm.config import config_from_dict
+    from devlm.run_files import read_jsonl, run_paths
+    from devlm.simulation import Simulation, initialise_run
+    from devlm.teacher import ScriptedTeacher
+
+    cfg = config_from_dict({
+        "run_name": "torch-sim", "runs_dir": str(tmp_path / "runs"), "seed": 3,
+        "world": {"seed": 5, "starting_creatures": 2, "arrival_days": [2], "observations_per_day": 4,
+                  "scenes_per_day": 1},
+        "sleep": {"epochs": 1, "batch_size": 4, "rehearsal_pool": 3, "max_items": 20, "learning_rate": 1e-3},
+        "teacher": {"backend": "scripted", "lessons_per_day": 2},
+        "curiosity": {"questions_per_day": 2},
+        "probes": {"metacog_lags": [1], "milestone_variants": 1},
+        "child": {"max_length": 96, "generation_tokens": 5},
+        "growth": {"grow_loss_threshold": 0.0, "min_days_between_growth": 1, "bottleneck": 8},
+        "snapshots": {"keep_every": 1},
+    })
+    paths = run_paths(cfg.runs_dir, cfg.run_name)
+    child = make_child()
+    initialise_run(cfg, paths, child)
+    sim = Simulation.open(cfg, paths, child, ScriptedTeacher())
+    sim.run(2)
+    sleeps = read_jsonl(paths.sleep)
+    assert any(r["grew"] for r in sleeps)                       # threshold 0: held-out loss is always above it
+    grown = next(r for r in sleeps if r["grew"])
+    assert grown["steps_growth"] == grown["steps_main"] > 0 and grown["heldout_n"] >= 1
+    assert child.active_modules() >= 1
+    assert paths.snapshot(2).exists() and not list(paths.snapshots.glob("*.tmp"))
+    resumed = make_child()
+    Simulation.open(cfg, paths, resumed, ScriptedTeacher()).run(1)
+    assert paths.snapshot(3).exists()

@@ -81,27 +81,80 @@ def knowledge_map(world: World, table: metacog.KnowledgeTable, last_day: int) ->
     return f"<table class='map'>{''.join(rows)}</table>"
 
 
-def learning_speed(world: World, table: metacog.KnowledgeTable) -> list[dict]:
-    """Days from a creature's arrival until each of its facts was first known. Smaller later = learning to learn."""
+SUSTAIN_DAYS = 3                      # a fact is "learned" once it is known on this many days in a row
+EXPLANATION_KINDS = ("teacher", "lesson")
+
+
+def _sustained_start(days: Mapping[int, bool], first: int, last: int, sustain: int) -> int | None:
+    """First day d in [first, last - sustain + 1] on which the fact is known on d .. d + sustain - 1."""
+    for d in range(first, last - sustain + 2):
+        if all(days.get(d + i, False) for i in range(sustain)):
+            return d
+    return None
+
+
+def _explanations(episodes: Sequence[Mapping], fact_ids: set[str], first: int, last: int) -> int:
+    return sum(1 for e in episodes if e.get("kind") in EXPLANATION_KINDS and e.get("fact_id") in fact_ids
+               and first <= int(e["day"]) <= last)
+
+
+def learning_speed(world: World, table: metacog.KnowledgeTable, last_day: int,
+                   episodes: Sequence[Mapping] = (), horizon: int | None = None,
+                   sustain: int = SUSTAIN_DAYS) -> list[dict]:
+    """Days from a creature's arrival until each of its facts is sustainably known, over one shared window.
+
+    Every creature is judged over the same `horizon` days after its arrival (default: the longest window that
+    every creature that has arrived can have), so a late arrival is not helped by having less time to fail.
+    "Learned" needs `sustain` known days in a row. A fact never learned inside the window is censored: it counts
+    as max_delay + 1 in `mean_days` (it is never dropped), and `mean_days_learned_only` shows the learners alone.
+    `explanations_per_fact` counts teacher answers and lessons received in the window, because different
+    exposure alone can make one cohort faster."""
+    arrived = [c for c in world.creatures if c.introduced_day <= last_day]
+    window = horizon if horizon is not None else min((last_day - c.introduced_day for c in arrived), default=None)
     rows = []
     for creature in world.creatures:
-        delays = []
-        for fact in world.facts_for(creature.name):
-            learned = metacog.first_known_day(table, fact.id, after=creature.introduced_day)
-            if learned is not None:
-                delays.append(learned - creature.introduced_day)
-        rows.append({"name": creature.name, "arrived": creature.introduced_day,
-                     "learned": len(delays), "total": len(world.facts_for(creature.name)),
-                     "mean_days": round(fmean(delays), 1) if delays else None})
+        facts = world.facts_for(creature.name)
+        row = {"name": creature.name, "arrived": creature.introduced_day, "total": len(facts), "learned": 0,
+               "censored": len(facts), "horizon": None, "max_delay": None, "mean_days": None,
+               "mean_days_learned_only": None, "explanations_per_fact": None}
+        if creature in arrived and window is not None:
+            start, end = creature.introduced_day, min(creature.introduced_day + window, last_day)
+            max_delay = window - sustain + 1
+            starts = [_sustained_start(table.get(f.id, {}), start, end, sustain) for f in facts]
+            delays = [d - start for d in starts if d is not None]
+            row.update(horizon=window, max_delay=max_delay, learned=len(delays), censored=len(facts) - len(delays),
+                       mean_days_learned_only=round(fmean(delays), 1) if delays else None,
+                       explanations_per_fact=round(_explanations(episodes, {f.id for f in facts}, start, end)
+                                                   / max(1, len(facts)), 2))
+            if max_delay >= 0:
+                row["mean_days"] = round(fmean(delays + [max_delay + 1] * row["censored"]), 1)
+        rows.append(row)
     return rows
+
+
+def _cell(value: object) -> str:
+    return "-" if value is None else html.escape(str(value))
 
 
 def _speed_table(rows: Sequence[Mapping]) -> str:
     body = "".join(
-        f"<tr><td>{html.escape(r['name'])}</td><td>{r['arrived']}</td><td>{r['learned']}/{r['total']}</td>"
-        f"<td>{'-' if r['mean_days'] is None else r['mean_days']}</td></tr>" for r in rows)
-    return ("<table class='plain'><tr><th>Creature</th><th>Arrived</th><th>Facts learned</th>"
-            f"<th>Mean days to learn</th></tr>{body}</table>")
+        f"<tr><td>{html.escape(r['name'])}</td><td>{r['arrived']}</td><td>{_cell(r['horizon'])}</td>"
+        f"<td>{r['learned']}/{r['total']}</td><td>{r['censored']}</td><td>{_cell(r['mean_days'])}</td>"
+        f"<td>{_cell(r['mean_days_learned_only'])}</td><td>{_cell(r['explanations_per_fact'])}</td></tr>"
+        for r in rows)
+    return ("<table class='plain'><tr><th>Creature</th><th>Arrived</th><th>Window (days)</th>"
+            f"<th>Learned</th><th>Not learned (censored)</th><th>Mean days to learn</th>"
+            f"<th>Learners only</th><th>Explanations per fact</th></tr>{body}</table>")
+
+
+SPEED_NOTE = (
+    "Every creature is judged over the same window after its arrival. A fact is learned when it is known on "
+    f"{SUSTAIN_DAYS} days in a row. Facts that are not learned inside the window are not dropped: they count as the "
+    "whole window in the mean, so slow cohorts are not hidden. Read this as descriptive, not as evidence of "
+    "learning to learn: the teacher explains a new creature's facts at once, so later arrivals compete with "
+    "fewer untaught facts for the daily lesson (see explanations per fact); the first creatures also learn the "
+    "question format at the same time; and one world with one seed gives no statistical test."
+)
 
 
 def _milestone_series(metrics: Sequence[Mapping]) -> dict[str, list[tuple[int, float]]]:
@@ -144,18 +197,24 @@ def build_report(paths: RunPaths) -> str:
         f"<h1>{html.escape(paths.root.name)}</h1><p class='muted'>Developmental LM run report</p>",
         _stats(metrics),
         "<h2>Learning curve</h2><div class='card'>" + line_chart({
-            "accuracy on introduced facts": _series_points(metrics, "fact_accuracy"),
+            "introduced facts, both probes": _series_points(metrics, "fact_accuracy"),
+            "introduced facts, fill-in only": _series_points(metrics, "fact_accuracy_cloze"),
+            "introduced facts, question only": _series_points(metrics, "fact_accuracy_qa"),
             "control: creatures that never arrive (chance level)": _series_points(metrics, "control_accuracy"),
+            "creatures not arrived yet": _series_points(metrics, "prearrival_accuracy"),
         }) + "</div>",
         "<h2>Knowledge map</h2><p class='muted'>Green = known that day (both probes right), "
         "grey = not known, blank = creature had not arrived yet.</p>"
         f"<div class='card'>{knowledge_map(world, table, last_day)}</div>",
-        "<h2>Learning to learn</h2><p class='muted'>If later arrivals are learned in fewer days, "
-        "learning itself is getting better, not just the store of facts.</p>"
-        f"<div class='card'>{_speed_table(learning_speed(world, table))}</div>",
+        f"<h2>Learning to learn</h2><p class='muted'>{html.escape(SPEED_NOTE)}</p>"
+        "<div class='card'>"
+        f"{_speed_table(learning_speed(world, table, last_day, read_jsonl(paths.memory)))}</div>",
         "<h2>Developmental milestones</h2><div class='card'>" + line_chart(_milestone_series(metrics)) + "</div>",
         "<h2>Self-knowledge</h2><p class='muted'>Balanced accuracy at \"did I know this N days ago?\" "
-        "(0.5 = guessing), and accuracy at \"when did I learn this?\".</p><div class='card'>" + line_chart({
+        "(0.5 = guessing; a day with only one right answer has no balanced accuracy and is left blank, because "
+        "answering \"No\" every time would otherwise score 1.0), and accuracy at \"when did I learn this?\" "
+        "(chance 0.25). The share of \"Yes\" answers and the confusion counts are in metacog.jsonl.</p>"
+        "<div class='card'>" + line_chart({
             "from weights only": _series_points(metrics, "metacog_weights"),
             "from the memory log": _series_points(metrics, "metacog_log"),
             "when did I learn it": _series_points(metrics, "when_accuracy"),

@@ -20,7 +20,7 @@ growth:
   enabled: true            # reserve one zero-initialised module per layer
   bottleneck: 64           # size of each module
   order: top_down          # which layer gets the first module
-  grow_loss_threshold: 2.0 # grow when new memories are still this surprising after sleep
+  grow_loss_threshold: 2.0 # grow when HELD-OUT new memories (sleep.holdout_fraction) are still this surprising after sleep
   min_days_between_growth: 3
 
 sleep:
@@ -34,6 +34,8 @@ sleep:
   rehearsal_ratio: 0.3     # day-0 stories per new memory (protects its language)
   rehearsal_pool: 200
   surprise_quantile: 0.5   # only observations above this surprise quantile are consolidated
+  holdout_fraction: 0.2    # share of new memories not trained on tonight; the child grows only if it is still
+                           # surprised by these held-out memories (0 = never grow; needs 5+ new memories)
   autobiographical: true   # remember "On day N, I learned that ..."
   grad_clip: 1.0
 

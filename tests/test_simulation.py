@@ -90,8 +90,8 @@ def test_report_has_every_section(small_config):
         assert heading in page
     write_report(paths)
     assert paths.report.exists()
-    rows = learning_speed(sim.world, {})
-    assert len(rows) == len(sim.world.creatures) and rows[0]["mean_days"] is None
+    rows = learning_speed(sim.world, {}, last_day=4)
+    assert len(rows) == len(sim.world.creatures)
 
 
 def test_run_requires_teacher(small_config):
@@ -185,3 +185,22 @@ def test_neutral_scene_control_matches_training_volume_and_replay(small_config):
                        if e.kind == "scene"] for m in records}
     assert len(scene_texts["developmental"]) == len(scene_texts["neutral"]) > 0
     assert scene_texts["developmental"] != scene_texts["neutral"]
+
+
+def test_held_out_memories_are_not_trained_on_that_night_but_are_consolidated_later(small_config):
+    cfg = dataclasses.replace(small_config, sleep=dataclasses.replace(small_config.sleep, holdout_fraction=0.4))
+    paths = run_paths(cfg.runs_dir, cfg.run_name)
+    learner = FakeLearner()
+    initialise_run(cfg, paths, learner)
+    sim = Simulation.open(cfg, paths, learner, ScriptedTeacher())
+    sim.run(3)
+    sleeps = {r["day"]: r for r in read_jsonl(paths.sleep)}
+    first = sleeps[1]
+    assert first["heldout_n"] > 0
+    salient = {e.id for e in MemoryStore(paths.memory).episodes
+               if e.day == 1 and e.kind in ("lesson", "teacher", "scene", "introduction")}   # autobio notes are written after sleep
+    held_back = salient - set(first["episode_ids"])
+    assert len(held_back) == first["heldout_n"]                      # one text per episode here
+    later = {i for day in (2, 3) for i in sleeps[day]["episode_ids"]}
+    assert held_back <= later                                       # trained on a later night
+    assert all(r["steps_growth"] in (0, r["steps_main"]) for r in sleeps.values())

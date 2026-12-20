@@ -22,18 +22,35 @@ learns, it learns here.
    surprising each one is (its prediction error). It also sees a few everyday
    scenes (`world.scenes_per_day`): something is hidden, moved while its owner
    sleeps, counted, or follows a pattern. They use different objects than the
-   milestone tests, so passing a test means the idea transferred. Set
-   `scenes_per_day: 0` for a control run that never sees them.
+   milestone tests (their words never appear in the probes), so passing a test
+   means the idea transferred. Control run: `world.scene_mode: neutral` replaces
+   them with plain meadow sentences of the same number and length (so the amount
+   of training text is equal), `none` removes them (debugging only).
 2. **Wonder.** Curiosity picks what to ask about: things never seen before first,
    then the things it is currently improving at fastest (learning progress).
 3. **Ask.** The child guesses an answer itself, then the teacher (a bigger model)
-   explains. The teacher knows the true rules; if it says something that does not
-   state the rule, a scripted answer is used instead.
+   explains. The teacher knows the true rules. Its reply is checked: for a rule it
+   must name the creature, the effect and the condition (not a negation, not
+   another creature's rule), and for a no-rule event it must say there is none;
+   anything else is replaced by a scripted answer, and the report counts how
+   often. A stricter check means more scripted answers.
 4. **Sleep.** New memories, some old ones (replay) and some stories its day-0 self
-   wrote (so it keeps its language) are trained into the weights. If the new
-   memories are still badly predicted, it can switch on a new growth module.
+   wrote (so it keeps its language) are trained into the weights. About 20% of the
+   night's new memories (`sleep.holdout_fraction`, only with 5+ new ones) are held
+   back and trained the next night. If these held-out memories are still badly
+   predicted after sleep, it can switch on a new growth module. (The growth pass
+   uses the same texts and number of steps as the main pass.)
 5. **Get tested.** Every fact is probed twice (a question and a fill-in sentence),
-   plus developmental milestones: object permanence, false belief, conservation
+   always against the creature's other rules as distractors. Fact scores are
+   calibrated: each option's log-probability minus its log-probability after a
+   neutral prompt, so a word that is simply likely does not win. The report shows
+   fill-in, question and both-correct separately. A permanent set of
+   never-introduced control creatures (`world.control_facts`, at least 6) shows
+   the chance level every day; the control is computed on them only. Self-knowledge
+   ("did I know this N days ago?") logs the confusion counts and the share of
+   "Yes" answers, and a day with only one correct class has no balanced accuracy
+   (answering "No" every time would otherwise score 1.0). The developmental
+   milestones: object permanence, false belief, conservation
    and causal induction. Each milestone is a set of matched questions whose
    answers differ, and it only counts if the whole set is right, so favouring one
    word cannot pass. All scored by likelihood, so no instruction following is
@@ -71,7 +88,8 @@ What each step does:
    - runs the unit tests
    - downloads the child model (TinyStories-33M, about 130 MB)
    - installs [Ollama](https://ollama.com) if it is missing (it may ask for your sudo
-     password) and pulls the teacher model `llama3.1:8b` (about 5 GB)
+     password) and pulls the teacher model named in `config.yaml` (`teacher.model`, by default
+     Nemotron 3.5 Bolt E4B, about 4 GB)
 3. `start` creates the run on first use, then simulates 10 days. Run it again to
    continue from where it stopped.
 
@@ -87,12 +105,12 @@ and needs no LLM.
 
 | `teacher.backend` | What it is | Setup |
 |---|---|---|
-| `ollama` (default) | Local model on your GPU, free | done by `setup.sh` |
-| `anthropic` | Claude via the API (default `claude-opus-5-5`), paid per call | `WITH_CLAUDE=1 bash setup.sh`, then `cp .env.example .env` and put your key in it |
+| `ollama` (default, Nemotron 3.5 Bolt E4B) | Local model on your GPU, free; its sampling seed is `teacher.seed` | done by `setup.sh` |
+| `anthropic` | Claude via the API (default `claude-opus-5-5`), paid per call; cannot be seeded, so such runs are not exactly repeatable | `WITH_CLAUDE=1 bash setup.sh`, then `cp .env.example .env` and put your key in it |
 | `scripted` | No LLM, template answers | nothing |
 
-The 33M child and an 8B teacher at Ollama's default 4-bit quantisation fit
-together in 16 GB of VRAM. The Claude teacher uses low effort and
+The 33M child and the default 4B teacher (or an 8B one at Ollama's 4-bit
+quantisation) fit together in 16 GB of VRAM. The Claude teacher uses low effort and
 server-side refusal fallbacks; any failure falls back to the scripted answer and
 is counted in the report.
 
@@ -154,13 +172,19 @@ a new `run_name` (or use `--run`):
 - **Curiosity:** `learning_progress` vs `surprise` vs `random`.
 - **No autobiography:** `autobiographical: false`. Can it still say when it learned something?
 - **Teacher:** a local 8B model vs Claude vs scripted.
-- **Learning to learn:** creatures arrive on `arrival_days`. If later ones are
-  learned in fewer days, the learning itself improved.
+- **Learning to learn:** creatures arrive on `arrival_days`. Every cohort is
+  judged over the same window after arrival; a fact is learned when it is known
+  on 3 days in a row, and unlearned facts are counted (censored), not dropped.
+  This is descriptive only: the teacher's explanations are not equal across
+  cohorts (the table shows explanations per fact), the world has one seed, and
+  the lesson scheduling is not balanced. Do not read it as proof.
 - **Bigger child:** `roneneldan/TinyStories-Instruct-33M` or another small causal LM
   (GPT-2, GPT-Neo, Llama-style layouts are supported).
 
 The day-0 run is the baseline, and facts about creatures that have not arrived
-yet are a built-in chance-level control in the learning curve.
+yet are only a rough guide; the real chance baseline is the control creatures
+above. A run with one seed and one world is an existence demonstration, not
+statistics: repeat with other `seed` and `world.seed` values before concluding.
 
 ## What to expect
 
