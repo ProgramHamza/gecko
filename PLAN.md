@@ -16,7 +16,7 @@ Still running on the PC (tmux session `bench`):
 
 ## Next steps
 
-0. **Audit fixes (done)**: calibrated probes and permanent control creatures, honest metacognition, disjoint scenes with a neutral control, validated teacher replies, keyed RNG streams and provenance in `run_info.json`, crash recovery with a run lock, held-out growth trigger, shared-window learning-to-learn. Open: multiple seeds (F12), balanced lesson scheduling for learning-to-learn, a GPU run to check bf16 determinism.
+0. **Audit fixes (done)**: calibrated probes and permanent control creatures, honest metacognition, disjoint scenes with a neutral control, validated teacher replies, keyed RNG streams and provenance in `run_info.json`, crash recovery with a run lock, held-out growth trigger, shared-window learning-to-learn. Multiple seeds (F12): the driver and analysis exist (step 5), the runs themselves are open. Still open: balanced lesson scheduling for learning-to-learn, a GPU run to check bf16 determinism.
 
 1. **Scenes in the world** (done, kept for the record).
    - Add small everyday events in which creatures hide, move and count seeds, plus morning/evening routines, so the child can learn the milestone abilities from experience.
@@ -37,10 +37,13 @@ Still running on the PC (tmux session `bench`):
 
 4. **Set the chosen teacher** in `config.yaml`, run the tests, and push.
 
-5. **The real run.**
-   - On the PC, start `./run.sh start --days 30` in tmux with the chosen teacher.
-   - Then start a control run with `world.scene_mode: neutral` (same amount of text, no developmental content), and repeat with at least two more seeds before drawing conclusions.
-   - Check the reports: learning curve, milestones, self-knowledge, growth events.
+5. **The real run (multi-seed comparison).**
+   - Tooling exists: `experiments/run_matrix.py` (plan, launch, status, stop) and `experiments/analyze.py`; see "Running a comparison" in the README.
+   - First experiment (`exp1`): three conditions (`developmental`, `neutral`, `none`) x 8 paired replicates (`world.seed` 100+k, `seed` 1000+k), scripted teacher, CPU, 30 days, two snapshots kept per run.
+   - Measured on the PC (CPU, 2 threads, nice 19, GPU and other jobs busy): about 2 min 45 s to initialise a run (200 rehearsal stories and the day-0 tests), then 17 s for day 1 and 22 to 24 s for day 2. Only two days were run, so later days are an extrapolation.
+   - Open: choose `--parallel` and `--threads` for the machine at the time and re-measure with a short run (`plan --sec-per-day`).
+   - Open: run it, analyse it, and read the paired differences against the control creatures' chance level.
+   - Open: the same matrix with an LLM teacher, and a GPU run to check bf16 determinism.
 
 6. **Report back** with:
    - the benchmark table

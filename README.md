@@ -184,7 +184,38 @@ a new `run_name` (or use `--run`):
 The day-0 run is the baseline, and facts about creatures that have not arrived
 yet are only a rough guide; the real chance baseline is the control creatures
 above. A run with one seed and one world is an existence demonstration, not
-statistics: repeat with other `seed` and `world.seed` values before concluding.
+statistics: repeat with other `seed` and `world.seed` values before concluding (see "Running a comparison").
+
+## Running a comparison
+
+`experiments/run_matrix.py` runs the same worlds and seeds under different `world.scene_mode` values
+(`developmental`, `neutral` = the matched control, `none`). Replicate k uses `world.seed = 100 + k` and
+`seed = 1000 + k` for every condition, so the conditions differ only in the scene mode. Runs use the scripted
+teacher and the CPU, and keep only day 0 and the newest snapshot (`snapshots.keep_every` is set very large), so a
+finished run needs about 0.6 GB. Each run lives in its own detached tmux session
+`gecko_<exp>_<condition>_s<k>` and logs to `logs/<exp>/`.
+
+```bash
+source .venv/bin/activate
+python -m experiments.run_matrix plan   exp1 --sec-per-day 60   # matrix, config files, disk and time estimate
+python -m experiments.run_matrix launch exp1 --dry-run          # the exact commands, nothing executed
+python -m experiments.run_matrix launch exp1 --parallel 3 --threads 4
+python -m experiments.run_matrix status exp1                    # per run: not started / running / finished / failed
+python -m experiments.run_matrix stop   exp1                    # kills only this experiment's sessions
+python -m experiments.analyze exp1 --window 7                   # writes experiments/results/exp1/
+```
+
+Options shared by the subcommands: `--conditions developmental,neutral,none`, `--replicates 8`, `--days 30`,
+`--config config.yaml`. `launch` waits for a free slot and starts the next run until every run is finished or
+started (run it inside its own tmux session if you will disconnect); `--once` fills the free slots and exits.
+It is safe to repeat: finished runs are skipped and unfinished ones resume from their last finished day. `stop`
+only kills the sessions, and the simulation repairs a half-finished day when it is opened again.
+
+`analyze` uses only runs that reached the last day and lists the others as skipped. It writes `per_run.csv`
+(last-`window`-day means per run), `daily.csv`, `curves.csv` (mean per condition and day), `summary.md` (means with
+95 % bootstrap intervals, paired differences developmental minus neutral and developmental minus none with a
+sign-flip permutation p-value) and `analysis_params.json`. These files are not committed. A handful of replicates
+of one small world family is not evidence of generality, and the p-values are not corrected for the many metrics.
 
 ## What to expect
 
@@ -213,6 +244,7 @@ devlm/probes.py      fact and milestone tests
 devlm/metacog.py     "did I know this N days ago?" and ground truth
 devlm/simulation.py  the daily loop
 devlm/report.py      report.html
+experiments/         run_matrix.py (multi-seed driver), analyze.py (intervals and paired tests)
 runs/<name>/         everything a run produces (gitignored)
 ```
 
