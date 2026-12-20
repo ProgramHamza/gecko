@@ -147,3 +147,104 @@ def test_empty_prompt_is_rejected_and_empty_text_has_no_surprise():
 def test_provenance_names_the_model_and_device():
     info = make_child().provenance()
     assert info["device"] == "cpu" and info["parameters"] > 0 and "model_commit" in info
+
+
+# ---- robustness (audit B) ------------------------------------------------------------
+
+def test_batches_without_supervised_tokens_are_skipped_instead_of_giving_nan():
+    child = make_child()
+    nothing = child.train(["a"] * 4 + [""], SPEC)                   # one token or none: nothing to predict
+    assert nothing.steps == 0 and nothing.first_epoch_loss is None and nothing.last_epoch_loss is None
+    mixed = child.train(["a", "hello there", "b"], TrainSpec(**{**SPEC.__dict__, "epochs": 2, "batch_size": 1}))
+    assert mixed.steps == 2 and mixed.first_epoch_loss is not None and mixed.first_epoch_loss == mixed.first_epoch_loss
+    assert not any(p.requires_grad for p in child.model.parameters())
+
+
+def test_param_groups_use_the_right_learning_rates(monkeypatch):
+    child = make_child()
+    child.grow()
+    captured = {}
+    real = torch.optim.AdamW
+
+    def spy(groups, **kwargs):
+        captured["groups"] = list(groups)
+        return real(captured["groups"], **kwargs)
+
+    monkeypatch.setattr(torch.optim, "AdamW", spy)
+    spec = TrainSpec(mode="full", learning_rate=1e-3, growth_learning_rate=5e-3, epochs=1, batch_size=2,
+                     grad_clip=1.0)
+    child.train(["hello world", "good night"], spec)
+    groups = {g["lr"]: {id(p) for p in g["params"]} for g in captured["groups"]}
+    assert set(groups) == {1e-3, 5e-3}
+    adapters = {id(p) for p in child.growth.adapter_parameters()}
+    active = {id(p) for p in child.growth.active_parameters()}
+    assert groups[5e-3] == active and not groups[1e-3] & adapters
+    assert groups[1e-3] | groups[5e-3] <= {id(p) for p in child.model.parameters()}
+
+
+def test_growth_only_leaves_every_non_adapter_parameter_bit_identical():
+    child = make_child()
+    child.grow()
+    adapters = {id(p) for p in child.growth.adapter_parameters()}
+    before = {n: p.detach().clone() for n, p in child.model.named_parameters() if id(p) not in adapters}
+    child.train(["a b c d e f", "hello there friend"], TrainSpec(**{**SPEC.__dict__, "mode": "growth_only",
+                                                                    "epochs": 3}))
+    for name, param in child.model.named_parameters():
+        if id(param) not in adapters:
+            assert torch.equal(param, before[name]), name
+    moved = [p for p in child.growth.active_parameters() if p.abs().sum() > 0]
+    assert moved                                                # the active module did learn something
+
+
+def test_bf16_autocast_on_cpu_trains_with_finite_loss(monkeypatch):
+    child = make_child()
+    monkeypatch.setattr(child, "_autocast", lambda: torch.autocast("cpu", dtype=torch.bfloat16))
+    result = child.train(["The zibo hums."] * 4, SPEC, seed=4)
+    assert result.steps > 0 and result.last_epoch_loss == result.last_epoch_loss
+    assert all(torch.isfinite(p).all() for p in child.model.parameters())
+
+
+def test_score_choices_handles_prompts_longer_than_the_context():
+    child = make_child(growth=False)
+    long_prompt = "x" * 400 + " The zibo"                      # byte tokens: far past max_length 96
+    child.train(["The zibo hums."] * 8, SPEC, seed=2)
+    scores = child.score_choices(long_prompt, [" hums.", " sings.", " a much longer continuation than the others."])
+    assert len(scores) == 3 and all(s == s and s != float("inf") for s in scores)
+    assert child.score_choices("The zibo", [" hums."])[0] > child.score_choices("The zibo", [" sings."])[0]
+
+
+def test_tied_weights_stay_tied_after_load_and_outputs_match(tmp_path):
+    child = make_child()
+    wte, head = child.model.transformer.wte.weight, child.model.lm_head.weight
+    assert wte.data_ptr() == head.data_ptr()
+    child.train(["hello there"] * 3, SPEC, seed=3)
+    child.save(tmp_path / "s.safetensors")
+    other = make_child()
+    other.load(tmp_path / "s.safetensors")
+    assert other.model.transformer.wte.weight.data_ptr() == other.model.lm_head.weight.data_ptr()
+    ids = torch.tensor([[5, 6, 7, 8]])
+    assert torch.allclose(child.model(ids).logits, other.model(ids).logits, atol=1e-5)
+
+
+def test_save_is_atomic_and_cleans_up_after_a_failure(tmp_path, monkeypatch):
+    child = make_child()
+    path = tmp_path / "snap.safetensors"
+    child.save(path)
+    before = path.read_bytes()
+    assert [p.name for p in tmp_path.iterdir()] == ["snap.safetensors"]
+
+    def failing(model, filename):
+        with open(filename, "wb") as handle:
+            handle.write(b"half")
+        raise OSError("disk full")
+
+    monkeypatch.setattr("devlm.child.save_model", failing)
+    with pytest.raises(OSError):
+        child.save(path)
+    assert path.read_bytes() == before and [p.name for p in tmp_path.iterdir()] == ["snap.safetensors"]
+
+
+def test_context_longer_than_the_model_is_refused():
+    tokenizer = byte_tokenizer()
+    with pytest.raises(ValueError, match="positions"):
+        TinyChild(tiny_model(len(tokenizer)), tokenizer, ChildConfig(max_length=200), None, torch.device("cpu"))

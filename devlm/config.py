@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from urllib.parse import urlparse
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any, Mapping, get_args, get_origin, get_type_hints
@@ -19,6 +20,9 @@ EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 MAX_RULES_PER_CREATURE = 4
 MIN_CONTROL_FACTS = 6
 RUN_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+DEVICE_PATTERN = re.compile(r"^(auto|cpu|cuda(:\d+)?|mps)$")
+REVISION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
+MIN_CONTEXT, MAX_CONTEXT = 16, 8192
 
 
 class ConfigError(ValueError):
@@ -105,7 +109,7 @@ class ProbeConfig:
 
 @dataclass(frozen=True)
 class SnapshotConfig:
-    keep_every: int = 1
+    keep_every: int = 5                # a snapshot is ~275 MB; day 0 and the latest day are always kept
 
 
 @dataclass(frozen=True)
@@ -193,6 +197,15 @@ def _coerce(hint: Any, value: Any, where: str) -> Any:
     raise ConfigError(f"Unsupported config type at {where}")
 
 
+def _is_http_url(url: str) -> bool:
+    parsed = urlparse(url)
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc) and not any(c.isspace() for c in url)
+
+
+def _is_revision(value: str) -> bool:
+    return value == "" or (REVISION_PATTERN.match(value) is not None and ".." not in value)
+
+
 def validate(cfg: Config) -> Config:
     """Check value ranges and enums; raise one error listing every problem."""
     checks = [
@@ -237,7 +250,15 @@ def validate(cfg: Config) -> Config:
          "probes.metacog_lags must be a non-empty list of integers >= 1"),
         (cfg.probes.milestone_variants >= 1, "probes.milestone_variants must be >= 1"),
         (cfg.snapshots.keep_every >= 1, "snapshots.keep_every must be >= 1"),
-        (cfg.child.max_length >= 16, "child.max_length must be >= 16"),
+        (MIN_CONTEXT <= cfg.child.max_length <= MAX_CONTEXT,
+         f"child.max_length must be between {MIN_CONTEXT} and {MAX_CONTEXT}"),
+        (DEVICE_PATTERN.match(cfg.child.device) is not None, "child.device must be auto, cpu, cuda, cuda:N or mps"),
+        (cfg.child.model_name.strip() != "", "child.model_name must not be empty"),
+        (_is_revision(cfg.child.model_revision) and _is_revision(cfg.child.tokenizer_revision),
+         "child.model_revision and child.tokenizer_revision must be a commit hash, tag or branch name (or empty)"),
+        (_is_http_url(cfg.teacher.ollama_url), "teacher.ollama_url must be an http:// or https:// address"),
+        (cfg.teacher.model.strip() != "", "teacher.model must not be empty"),
+        (cfg.teacher.anthropic_model.strip() != "", "teacher.anthropic_model must not be empty"),
         (cfg.child.generation_tokens >= 1, "child.generation_tokens must be >= 1"),
         (cfg.child.temperature > 0, "child.temperature must be > 0"),
     ]

@@ -7,6 +7,7 @@ import dataclasses
 import logging
 import math
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -18,16 +19,37 @@ from devlm.run_files import RunPaths, read_jsonl, run_paths
 log = logging.getLogger("devlm")
 
 
+_ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def parse_env_line(line: str) -> tuple[str, str] | None:
+    """One .env line: `KEY=value`, `export KEY=value`, quotes, and `# comments` (after a space, or whole lines)."""
+    line = line.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        return None
+    key, value = line.split("=", 1)
+    key = key.strip()
+    if key.startswith("export") and key[6:7].isspace():
+        key = key[6:].strip()
+    if not _ENV_KEY.match(key):
+        return None
+    value = value.strip()
+    if value[:1] in ("'", '"'):
+        end = value.find(value[0], 1)
+        value = value[1:end] if end > 0 else value[1:]
+    else:
+        value = re.split(r"\s#", value, maxsplit=1)[0].strip()
+    return key, value
+
+
 def load_dotenv(path: Path = Path(".env")) -> None:
-    """Minimal .env reader: KEY=VALUE lines, does not override variables already set."""
+    """Minimal .env reader that does not override variables already set."""
     if not path.exists():
         return
     for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+        parsed = parse_env_line(line)
+        if parsed:
+            os.environ.setdefault(*parsed)
 
 
 def make_learner(cfg: Config) -> Learner:
@@ -185,7 +207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         args.func(args)
-    except (ConfigError, FileNotFoundError, ValueError, RuntimeError) as exc:
+    except (ConfigError, FileNotFoundError, ValueError, RuntimeError, FloatingPointError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     return 0

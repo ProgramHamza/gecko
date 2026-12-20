@@ -194,9 +194,13 @@ runs/<name>/         everything a run produces (gitignored)
 
 Run files: `memory.jsonl` (every episode, with day and source), `sleep.jsonl`,
 `probes.jsonl`, `metacog.jsonl`, `metrics.jsonl`, `snapshots/day_XXX.safetensors`
-(~130 MB each; set `snapshots.keep_every` to save space), `diary/`.
+(~275 MB each, so a 30-day run with every day kept needs about 8 GB; by default `snapshots.keep_every: 5` keeps
+every 5th day plus day 0 and the latest), `diary/`, `run_info.json` (library versions, model and tokenizer
+revisions, config hash), `.lock`.
 
-If a run crashes mid-day, run it again: the unfinished day is discarded and redone.
+If a run crashes mid-day, run it again: the unfinished day (log lines, a half-written last line, partial
+snapshots, its diary page) is discarded and redone. Only one process can work on a run at a time (an exclusive
+lock on `.lock`, released by the operating system if the process dies); a second one stops with a clear message.
 
 ## Tests
 

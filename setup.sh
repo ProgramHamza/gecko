@@ -3,6 +3,8 @@
 #   bash setup.sh                      everything (installs Ollama if the config uses it; may ask for sudo)
 #   SKIP_OLLAMA=1 bash setup.sh        skip Ollama (use teacher.backend: scripted or anthropic)
 #   WITH_CLAUDE=1 bash setup.sh        also install the Anthropic SDK for the Claude teacher
+#   OLLAMA_VERSION=0.x.y bash setup.sh install that Ollama version instead of the latest
+#   OLLAMA_INSTALL_SHA256=<hash> ...   refuse the Ollama installer script unless it has this sha256
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -20,7 +22,7 @@ echo "==> Python environment"
 [ -d .venv ] || "$PYTHON" -m venv .venv
 # shellcheck disable=SC1091
 source .venv/bin/activate
-pip install --quiet --upgrade pip
+pip install --quiet "pip>=24,<27"
 pip install --quiet -r requirements.txt -r requirements-dev.txt
 if [ "${WITH_CLAUDE:-0}" = "1" ]; then
   pip install --quiet -r requirements-claude.txt
@@ -56,7 +58,16 @@ if [ "$BACKEND" = "ollama" ] && [ "${SKIP_OLLAMA:-0}" != "1" ]; then
       exit 1
     fi
     echo "Installing Ollama from https://ollama.com (it may ask for your sudo password)..."
-    curl -fsSL https://ollama.com/install.sh | sh
+    installer="$(mktemp)"
+    trap 'rm -f "$installer"' EXIT
+    curl -fsSL https://ollama.com/install.sh -o "$installer"
+    actual="$(sha256sum "$installer" | cut -d' ' -f1)"
+    if [ -n "${OLLAMA_INSTALL_SHA256:-}" ] && [ "$actual" != "$OLLAMA_INSTALL_SHA256" ]; then
+      echo "Ollama installer sha256 is $actual, expected $OLLAMA_INSTALL_SHA256. Not running it." >&2
+      exit 1
+    fi
+    echo "Ollama installer sha256: $actual  (version: ${OLLAMA_VERSION:-latest})"
+    OLLAMA_VERSION="${OLLAMA_VERSION:-}" sh "$installer"
   fi
   if ! ollama list >/dev/null 2>&1; then
     echo "Starting the Ollama server in the background (log: ~/.ollama-serve.log)"

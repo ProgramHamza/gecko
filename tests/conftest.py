@@ -86,6 +86,7 @@ def small_config_dict(tmp_path: Path) -> dict:
         "curiosity": {"questions_per_day": 3},
         "probes": {"metacog_lags": [1, 2], "milestone_variants": 1},
         "growth": {"grow_loss_threshold": 0.1, "min_days_between_growth": 2},
+        "snapshots": {"keep_every": 1},
     }
 
 

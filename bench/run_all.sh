@@ -28,8 +28,21 @@ PULLER=$!
 
 state() { awk -v m="$1" '$3==m && ($2=="done" || $2=="FAILED") {s=$2} END{print s}' "$PULL_LOG"; }
 
+# Wait for the puller to finish a model. If the puller itself died (killed, crashed), stop waiting and
+# record the model as FAILED instead of waiting forever.
+wait_for_pull() {
+  local m=$1
+  while [ -z "$(state "$m")" ]; do
+    if ! kill -0 "$PULLER" 2>/dev/null; then
+      [ -z "$(state "$m")" ] && echo "$(date +%T) FAILED $m" >> "$PULL_LOG"
+      break
+    fi
+    sleep "${POLL_SECONDS:-20}"
+  done
+}
+
 for m in "${MODELS[@]}"; do
-  while [ -z "$(state "$m")" ]; do sleep 20; done
+  wait_for_pull "$m"
   safe=$(printf '%s' "$m" | tr -c 'A-Za-z0-9_.-' '_')
   if [ "$(state "$m")" = FAILED ]; then
     echo "skip $m: download failed ($(tail -c 300 "$OUT/pull/$safe.log" | tr '\r\n' '  '))"

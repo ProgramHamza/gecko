@@ -16,7 +16,7 @@ from devlm.probes import fact_probes, known_facts, milestone_probes, milestone_s
 from devlm.protocols import Learner
 from devlm.provenance import collect as collect_provenance
 from devlm.rngs import component_rng, derive_seed
-from devlm.run_files import JSONL_LOGS, RunPaths, append_jsonl, drop_records_after, read_json, read_jsonl, write_json
+from devlm.run_files import RunLock, RunPaths, append_jsonl, read_json, read_jsonl, repair_run, write_json
 from devlm.sleep import plan_sleep, run_sleep
 from devlm.teacher import Question, Teacher, pick_lesson_facts
 from devlm.world import DayEvents, World, build_world
@@ -54,19 +54,24 @@ def make_rehearsal(learner: Learner, count: int, max_new_tokens: int, seed: int 
 
 
 def initialise_run(cfg: Config, paths: RunPaths, learner: Learner) -> World:
-    """Create the run folder, the world, the rehearsal set, and the day-0 snapshot and tests."""
-    if paths.state.exists():
-        raise RunExistsError(f"A run already exists at {paths.root}. Pick another run_name or delete that folder.")
+    """Create the run folder, the world, the rehearsal set, and the day-0 snapshot and tests.
+
+    Retrying an init that crashed (no state file yet) first removes what it left, so day 0 is never duplicated."""
     paths.root.mkdir(parents=True, exist_ok=True)
-    save_config(cfg, paths.config)
-    world = build_world(cfg.world)
-    write_json(paths.world, world.to_dict())
-    write_json(paths.run_info, collect_provenance(cfg, learner))
-    log.info("Writing %d rehearsal stories with the day-0 model...", cfg.sleep.rehearsal_pool)
-    learner.reseed(derive_seed(cfg.seed, 0, "torch"))
-    write_json(paths.rehearsal, make_rehearsal(learner, cfg.sleep.rehearsal_pool, cfg.child.generation_tokens * 2,
-                                               cfg.seed))
-    Simulation(cfg, paths, world, learner, teacher=None).close_day(0, None, [], EpisodeFactory(0), None)
+    with RunLock(paths.lock):
+        if paths.state.exists():
+            raise RunExistsError(f"A run already exists at {paths.root}. Pick another run_name or delete that folder.")
+        if repair_run(paths, -1):
+            log.warning("Removed the leftovers of an unfinished init in %s", paths.root)
+        save_config(cfg, paths.config)
+        world = build_world(cfg.world)
+        write_json(paths.world, world.to_dict())
+        write_json(paths.run_info, collect_provenance(cfg, learner))
+        log.info("Writing %d rehearsal stories with the day-0 model...", cfg.sleep.rehearsal_pool)
+        learner.reseed(derive_seed(cfg.seed, 0, "torch"))
+        write_json(paths.rehearsal, make_rehearsal(learner, cfg.sleep.rehearsal_pool,
+                                                   cfg.child.generation_tokens * 2, cfg.seed))
+        Simulation(cfg, paths, world, learner, teacher=None).close_day(0, None, [], EpisodeFactory(0), None)
     return world
 
 
@@ -84,7 +89,13 @@ class Simulation:
 
     @staticmethod
     def open(cfg: Config, paths: RunPaths, learner: Learner, teacher: Teacher) -> "Simulation":
+        """Open an existing run. What a crashed day left behind is repaired first, under the run lock, so a
+        half-written log line can never stop the run from loading."""
         world = World.from_dict(read_json(paths.world))
+        with RunLock(paths.lock):
+            removed = repair_run(paths, int(read_json(paths.state)["day"]))
+        if removed:
+            log.warning("Repaired %d leftovers of an unfinished day in %s", removed, paths.root)
         return Simulation(cfg, paths, world, learner, teacher)
 
     def current_day(self) -> int:
@@ -95,15 +106,16 @@ class Simulation:
     def run(self, days: int) -> int:
         if self.teacher is None:
             raise RuntimeError("A teacher is required to run days")
-        start = self.current_day()
-        removed = sum(drop_records_after(self.paths.log(name), start) for name in JSONL_LOGS)
-        if removed:
-            log.warning("Discarded %d records from an unfinished day %d", removed, start + 1)
-            self.memory = MemoryStore(self.paths.memory)
-        self.learner.load(self.paths.snapshot(start))
-        self.teacher.check()
-        for day in range(start + 1, start + days + 1):
-            self.run_day(day)
+        with RunLock(self.paths.lock):
+            start = self.current_day()
+            removed = repair_run(self.paths, start)
+            if removed:
+                log.warning("Discarded %d leftovers of an unfinished day %d", removed, start + 1)
+                self.memory = MemoryStore(self.paths.memory)
+            self.learner.load(self.paths.snapshot(start))
+            self.teacher.check()
+            for day in range(start + 1, start + days + 1):
+                self.run_day(day)
         return start + days
 
     def run_day(self, day: int) -> dict:

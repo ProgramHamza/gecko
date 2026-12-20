@@ -39,6 +39,9 @@ def _chunks(items: Sequence[str], size: int) -> Iterator[list[str]]:
 class TinyChild:
     def __init__(self, model: PreTrainedModel, tokenizer: PreTrainedTokenizerBase, cfg: ChildConfig,
                  growth: GrowthManager | None, device: torch.device) -> None:
+        limit = getattr(model.config, "max_position_embeddings", None)
+        if limit is not None and cfg.max_length > limit:
+            raise ValueError(f"child.max_length is {cfg.max_length} but the model only has {limit} positions")
         if tokenizer.pad_token is None:
             tokenizer.pad_token = tokenizer.eos_token
         tokenizer.padding_side = "right"
@@ -238,10 +241,14 @@ class TinyChild:
         """Atomic: write next to the target, flush to disk, then rename, so a crash never leaves a partial snapshot."""
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
-        save_model(self.model, str(tmp))
-        with tmp.open("rb") as handle:
-            os.fsync(handle.fileno())
-        os.replace(tmp, path)
+        try:
+            save_model(self.model, str(tmp))
+            with tmp.open("rb") as handle:
+                os.fsync(handle.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
     def load(self, path: Path) -> None:
         if not path.exists():

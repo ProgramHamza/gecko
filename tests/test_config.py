@@ -90,3 +90,57 @@ def test_control_facts_need_at_least_six_or_none(count):
 
 def test_control_facts_zero_disables_controls():
     assert config_from_dict({"world": {"control_facts": 0}}).world.control_facts == 0
+
+
+def test_snapshots_are_kept_every_fifth_day_by_default():
+    assert Config().snapshots.keep_every == 5 and load_config(REPO_CONFIG).snapshots.keep_every == 5
+
+
+@pytest.mark.parametrize("url", ["", "localhost:11434", "ftp://host", "http://", "not a url", "http:// spaced"])
+def test_ollama_url_must_be_an_http_address(url):
+    with pytest.raises(ConfigError, match="ollama_url"):
+        config_from_dict({"teacher": {"ollama_url": url}})
+
+
+@pytest.mark.parametrize("url", ["http://localhost:11434", "https://ollama.example.org/", "http://10.0.0.5:11434"])
+def test_ollama_url_accepts_http_addresses(url):
+    assert config_from_dict({"teacher": {"ollama_url": url}}).teacher.ollama_url == url
+
+
+@pytest.mark.parametrize("device", ["tpu", "cuda:", "cuda:x", "gpu", ""])
+def test_child_device_must_be_a_known_device(device):
+    with pytest.raises(ConfigError, match="child.device"):
+        config_from_dict({"child": {"device": device}})
+
+
+@pytest.mark.parametrize("device", ["auto", "cpu", "cuda", "cuda:1", "mps"])
+def test_child_device_accepts_known_devices(device):
+    assert config_from_dict({"child": {"device": device}}).child.device == device
+
+
+def test_teacher_model_names_must_not_be_blank():
+    with pytest.raises(ConfigError, match="teacher.model"):
+        config_from_dict({"teacher": {"model": "  "}})
+    with pytest.raises(ConfigError, match="anthropic_model"):
+        config_from_dict({"teacher": {"anthropic_model": ""}})
+
+
+@pytest.mark.parametrize("length", [15, 0, -5, 100_000])
+def test_child_max_length_must_be_sensible(length):
+    with pytest.raises(ConfigError, match="max_length"):
+        config_from_dict({"child": {"max_length": length}})
+
+
+@pytest.mark.parametrize("name", ["child.model_name", "child.tokenizer_name"])
+def test_model_names_must_not_be_blank(name):
+    section, key = name.split(".")
+    if key == "tokenizer_name":                                  # blank is allowed: reuse the model's tokenizer
+        assert config_from_dict({section: {key: ""}}).child.tokenizer_name == ""
+    else:
+        with pytest.raises(ConfigError, match=key):
+            config_from_dict({section: {key: ""}})
+
+
+def test_revisions_are_safe_refs_or_empty():
+    with pytest.raises(ConfigError, match="model_revision"):
+        config_from_dict({"child": {"model_revision": "../../etc"}})

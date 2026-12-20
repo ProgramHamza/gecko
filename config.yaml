@@ -72,4 +72,4 @@ probes:
   milestone_variants: 3
 
 snapshots:
-  keep_every: 1                # 1 = keep every day's weights (~130 MB each); 5 = every 5th day
+  keep_every: 5                # a snapshot is ~275 MB (a 30-day run is ~8 GB at 1); day 0 and the last day are always kept
